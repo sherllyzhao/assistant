@@ -143,6 +143,7 @@ import { createTombstone } from "./lib/syncModel.js";
 import { createDataExport, downloadDataExport, validateDataImport } from "./lib/dataPortability.js";
 import { runClientDiagnostics } from "./lib/diagnostics.js";
 import { ToolsLibraryPanel } from "./components/ToolsLibraryPanel.jsx";
+import { RemindersPanel } from "./components/RemindersPanel.jsx";
 
 const filterOptions = [
   { value: "active", label: "未完成" },
@@ -2775,6 +2776,12 @@ function App() {
           <button className="icon-button" type="button" onClick={toggleSound} title="切换声音提醒">
             {data.settings.soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
           </button>
+          {window.sherlly?.listReminders ? (
+            <button className="secondary-button" type="button" onClick={() => setActiveView(activeView === "reminders" ? "tasks" : "reminders")}>
+              <Bell size={17} />
+              {activeView === "reminders" ? "返回任务" : "每日提醒"}
+            </button>
+          ) : null}
           <button
             className="icon-button"
             type="button"
@@ -2867,7 +2874,7 @@ function App() {
         tasks={mobileFocusTasks}
       />
 
-      {activeView === "tasks" ? null : (
+      {["tasks", "reminders"].includes(activeView) ? null : (
       <section className="metrics-grid" aria-label="任务概览">
         <Metric icon={<ListChecks size={20} />} label="未完成" value={taskStats.active} />
         <Metric icon={<Bell size={20} />} label="已逾期" value={taskStats.overdue} tone="danger" />
@@ -2899,7 +2906,7 @@ function App() {
 
       <div
         id="workspace-layout"
-        className={`workspace-grid ${["profile", "vault", "memory", "connections"].includes(activeView) ? "profile-grid" : ""} ${activeView === "tasks" ? "tasks-dual-column" : ""} ${isSplitView ? "split-workspace" : ""} ${isViewTransitioning ? "is-transitioning" : ""}`}
+        className={`workspace-grid ${["profile", "vault", "memory", "connections", "reminders"].includes(activeView) ? "profile-grid" : ""} ${activeView === "tasks" ? "tasks-dual-column" : ""} ${isSplitView ? "split-workspace" : ""} ${isViewTransitioning ? "is-transitioning" : ""}`}
         style={isSplitView ? {
           "--split-left": `calc(${splitRatio * 100}% - 8px)`,
           "--split-right": `calc(${(1 - splitRatio) * 100}% - 8px)`,
@@ -2908,7 +2915,7 @@ function App() {
         <section
           className="task-area"
           aria-label={
-            activeView === "tasks" || isSplitView
+            activeView === "reminders" ? "每日提醒" : activeView === "tasks" || isSplitView
               ? "任务列表"
               : activeView === "profile"
                 ? "个人信息"
@@ -3016,6 +3023,8 @@ function App() {
                 </div>
               ) : null}
             </>
+          ) : activeView === "reminders" ? (
+            <RemindersPanel api={window.sherlly} />
           ) : activeView === "profile" ? (
               <ProfilePanel
               account={account}
@@ -3140,7 +3149,7 @@ function App() {
           </section>
         ) : null}
 
-        {["profile", "vault", "memory", "connections", "tools", "split"].includes(activeView) ? null : (
+        {["profile", "vault", "memory", "connections", "tools", "split", "reminders"].includes(activeView) ? null : (
         <aside className="side-rail" aria-label="录入与候选任务">
           {activeView === "tasks" ? (
             <section className="feature-grid" aria-label="功能入口">

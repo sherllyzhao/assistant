@@ -1,0 +1,79 @@
+const fs = require("node:fs");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
+
+function isRecurringReminderDue(reminder, now = new Date()) {
+  if (!reminder || reminder.enabled !== true) return false;
+  const [hour, minute] = String(reminder.time || "").split(":").map(Number);
+  const days = Array.isArray(reminder.days) ? reminder.days : [];
+  return Number.isInteger(hour) && Number.isInteger(minute)
+    && hour === now.getHours() && minute === now.getMinutes() && days.includes(now.getDay());
+}
+
+function getReminderOccurrenceKey(reminder, now = new Date()) {
+  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const days = Array.isArray(reminder.days) ? [...reminder.days].sort((left, right) => left - right).join(",") : "";
+  return `${reminder.id}:${date}:${reminder.time}:${days}`;
+}
+
+function createReminderStore(filePath) {
+  let reminders = [];
+  let readError;
+  try {
+    const saved = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    if (!Array.isArray(saved)) throw new Error("Invalid reminder file");
+    reminders = saved;
+  } catch (error) {
+    if (error.code !== "ENOENT") readError = error;
+  }
+
+  function commit(next) {
+    if (readError) throw readError;
+    const temporaryPath = `${filePath}.tmp`;
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(temporaryPath, JSON.stringify(next), "utf8");
+    fs.renameSync(temporaryPath, filePath);
+    reminders = next;
+    return reminders;
+  }
+
+  return {
+    list() {
+      if (readError) throw readError;
+      return reminders;
+    },
+    hasEnabled: () => reminders.some((item) => item?.enabled === true),
+    save(draft) {
+      const title = typeof draft?.title === "string" ? draft.title.trim() : "";
+      const { id, time, days, enabled } = draft || {};
+      if (!title || title.length > 120 || typeof time !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)
+        || !Array.isArray(days) || days.length === 0 || days.length > 7
+        || !days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6)
+        || new Set(days).size !== days.length || typeof enabled !== "boolean") {
+        throw new Error("Invalid reminder");
+      }
+      const existing = id ? reminders.find((item) => item?.id === id) : null;
+      if (id && !existing) throw new Error("Reminder not found");
+      const item = { id: existing?.id || randomUUID(), title, time, days: [...days], enabled };
+      if (existing?.lastOccurrence) item.lastOccurrence = existing.lastOccurrence;
+      return commit(existing ? reminders.map((entry) => entry === existing ? item : entry) : [...reminders, item]);
+    },
+    remove(id) {
+      return commit(reminders.filter((item) => item?.id !== id));
+    },
+    takeDue(now = new Date()) {
+      const due = [];
+      const next = reminders.map((item) => {
+        if (!isRecurringReminderDue(item, now)) return item;
+        const occurrence = getReminderOccurrenceKey(item, now);
+        if (item.lastOccurrence === occurrence) return item;
+        due.push(item);
+        return { ...item, lastOccurrence: occurrence };
+      });
+      if (due.length) commit(next);
+      return due;
+    },
+  };
+}
+
+module.exports = { createReminderStore };

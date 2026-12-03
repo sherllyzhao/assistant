@@ -3,6 +3,9 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("sherlly", {
   loadData: () => ipcRenderer.invoke("sherlly:load-data"),
   saveData: (data) => ipcRenderer.invoke("sherlly:save-data", data),
+  listReminders: () => ipcRenderer.invoke("sherlly:list-reminders"),
+  saveReminder: (draft) => ipcRenderer.invoke("sherlly:save-reminder", draft),
+  deleteReminder: (id) => ipcRenderer.invoke("sherlly:delete-reminder", id),
   getDeviceKey: () => ipcRenderer.invoke("sherlly:get-device-key"),
   getShortcutStatus: () => ipcRenderer.invoke("sherlly:get-shortcut-status"),
   notify: (payload) => ipcRenderer.invoke("sherlly:notify", payload),

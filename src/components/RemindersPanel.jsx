@@ -1,0 +1,148 @@
+import { useEffect, useState } from "react";
+import { BellRing, Pencil, Plus, Save, Trash2, X } from "lucide-react";
+
+const weekDays = [
+  { value: 1, label: "一" },
+  { value: 2, label: "二" },
+  { value: 3, label: "三" },
+  { value: 4, label: "四" },
+  { value: 5, label: "五" },
+  { value: 6, label: "六" },
+  { value: 0, label: "日" },
+];
+
+function createEmptyDraft() {
+  return { title: "", time: "09:00", days: [0, 1, 2, 3, 4, 5, 6] };
+}
+
+function formatDays(days = []) {
+  if (days.length === 7) return "每天";
+  if (days.length === 5 && [1, 2, 3, 4, 5].every((day) => days.includes(day))) return "工作日";
+  if (days.length === 2 && [0, 6].every((day) => days.includes(day))) return "周末";
+  return weekDays.filter((day) => days.includes(day.value)).map((day) => `周${day.label}`).join("、") || "未选择日期";
+}
+
+export function RemindersPanel({ api }) {
+  const [draft, setDraft] = useState(createEmptyDraft);
+  const [editingId, setEditingId] = useState("");
+  const [reminders, setReminders] = useState([]);
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    api.listReminders().then((items) => {
+      if (!active) return;
+      setReminders(items);
+      setReady(true);
+    }).catch(() => {
+      if (active) setError("无法读取本机闹钟，请重新打开此页面。");
+    });
+    return () => { active = false; };
+  }, [api]);
+
+  async function updateReminders(action, onSuccess) {
+    setBusy(true);
+    setError("");
+    try {
+      setReminders(await action());
+      onSuccess?.();
+    } catch {
+      setError("未能保存闹钟变更，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function resetDraft() {
+    setEditingId("");
+    setDraft(createEmptyDraft());
+  }
+
+  function submitReminder(event) {
+    event.preventDefault();
+    const title = draft.title.trim();
+    if (!ready || busy || !title || draft.days.length === 0) return;
+    const existing = reminders.find((item) => item.id === editingId);
+    updateReminders(() => api.saveReminder({ ...draft, title, id: existing?.id, enabled: existing?.enabled ?? true }), resetDraft);
+  }
+
+  function editReminder(reminder) {
+    setEditingId(reminder.id);
+    setDraft({ title: reminder.title || "", time: reminder.time || "09:00", days: Array.isArray(reminder.days) ? reminder.days : [0, 1, 2, 3, 4, 5, 6] });
+  }
+
+  function toggleDay(day) {
+    setDraft((current) => ({
+      ...current,
+      days: current.days.includes(day)
+        ? current.days.filter((value) => value !== day)
+        : [...current.days, day].sort((left, right) => left - right),
+    }));
+  }
+
+  return (
+    <section className="reminders-page" aria-label="每日提醒管理">
+      <div className="section-toolbar">
+        <div>
+          <p className="eyebrow">Daily reminders</p>
+          <h2>每日提醒</h2>
+        </div>
+        <span className="reminders-runtime-note">关闭窗口后转入托盘；退出 Sherlly 后暂停</span>
+      </div>
+      {error ? <p className="sync-error-banner" role="alert">{error}</p> : null}
+
+      <form className="reminder-editor" onSubmit={submitReminder}>
+        <div className="reminder-editor-fields">
+          <label>
+            提醒内容
+            <input autoComplete="off" maxLength={120} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} placeholder="例如：喝水、提交日报" required value={draft.title} />
+          </label>
+          <label>
+            提醒时间
+            <input onChange={(event) => setDraft((current) => ({ ...current, time: event.target.value }))} required type="time" value={draft.time} />
+          </label>
+        </div>
+        <fieldset className="reminder-days-fieldset">
+          <legend>重复日期</legend>
+          <div className="reminder-day-options">
+            {weekDays.map((day) => (
+              <button aria-label={`周${day.label}`} aria-pressed={draft.days.includes(day.value)} className={draft.days.includes(day.value) ? "is-selected" : ""} key={day.value} onClick={() => toggleDay(day.value)} type="button">
+                {day.label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+        <div className="reminder-editor-actions">
+          {editingId ? <button className="secondary-button" onClick={resetDraft} type="button"><X size={16} />取消编辑</button> : null}
+          <button className="primary-button" disabled={!ready || busy || !draft.title.trim() || !draft.time || draft.days.length === 0} type="submit">
+            {editingId ? <Save size={16} /> : <Plus size={16} />}
+            {editingId ? "保存修改" : "添加提醒"}
+          </button>
+        </div>
+      </form>
+
+      <div className="reminder-list" aria-live="polite">
+        {!ready ? <p className="reminders-loading" role="status">正在读取本机闹钟...</p> : reminders.length === 0 ? (
+          <div className="empty-state"><BellRing size={22} /><span>还没有每日提醒</span></div>
+        ) : reminders.slice().sort((left, right) => String(left.time).localeCompare(String(right.time))).map((reminder) => (
+          <article className={`reminder-row ${reminder.enabled === false ? "is-disabled" : ""}`} key={reminder.id}>
+            <label className="reminder-enable-control" title={reminder.enabled === false ? "启用提醒" : "暂停提醒"}>
+              <input aria-label={`启用 ${reminder.title}`} checked={reminder.enabled} disabled={busy} onChange={() => updateReminders(() => api.saveReminder({ ...reminder, enabled: !reminder.enabled }))} type="checkbox" />
+            </label>
+            <time className="reminder-time">{reminder.time}</time>
+            <div className="reminder-row-copy">
+              <strong>{reminder.title}</strong>
+              <span>{formatDays(reminder.days)}</span>
+            </div>
+            <button className="icon-button" disabled={busy} onClick={() => editReminder(reminder)} title="编辑提醒" type="button"><Pencil size={16} /></button>
+            <button className="icon-button danger" disabled={busy} onClick={() => updateReminders(() => api.deleteReminder(reminder.id), () => {
+              if (editingId === reminder.id) resetDraft();
+            })} title="删除提醒" type="button"><Trash2 size={16} /></button>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}

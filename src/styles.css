@@ -780,6 +780,157 @@ button:disabled {
 .feature-card-report svg { color: #f59e0b; }
 .feature-card-tools svg { color: #22c55e; }
 
+.reminders-page {
+  display: grid;
+  gap: 16px;
+}
+
+.reminders-runtime-note {
+  padding: 5px 10px;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border: 1px solid rgba(var(--accent-rgb), 0.18);
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.reminder-editor {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.reminder-editor-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 160px;
+  gap: 12px;
+}
+
+.reminder-editor-fields label,
+.reminder-days-fieldset {
+  display: grid;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.reminder-days-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.reminder-day-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.reminder-day-options button {
+  width: 40px;
+  height: 36px;
+  padding: 0;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.reminder-day-options button:hover,
+.reminder-day-options button:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.reminder-day-options button.is-selected {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+
+.reminder-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.reminder-list {
+  display: grid;
+  gap: 8px;
+}
+
+.reminder-row {
+  display: grid;
+  grid-template-columns: 38px 76px minmax(0, 1fr) 38px 38px;
+  align-items: center;
+  gap: 10px;
+  min-height: 68px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.reminder-row.is-disabled {
+  background: var(--surface-muted);
+  box-shadow: none;
+}
+
+.reminder-row.is-disabled .reminder-row-copy,
+.reminder-row.is-disabled .reminder-time {
+  color: var(--muted);
+}
+
+.reminder-enable-control {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  cursor: pointer;
+}
+
+.reminder-enable-control input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.reminder-time {
+  color: var(--accent-strong);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.reminder-row-copy {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.reminder-row-copy strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reminder-row-copy span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .split-workspace {
   grid-template-columns: minmax(0, var(--split-left, calc(58% - 8px))) 8px minmax(0, var(--split-right, calc(42% - 8px)));
   gap: 8px;
@@ -2891,6 +3042,10 @@ textarea:focus {
   .feature-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+.reminder-row {
+  grid-template-columns: 38px 64px minmax(0, 1fr) 38px 38px;
+}
 }
 
 @media (max-width: 760px) {
@@ -3146,6 +3301,30 @@ textarea:focus {
   .topbar-actions .icon-button,
   .topbar-actions .primary-button {
     width: 100%;
+  }
+
+  .topbar-actions .secondary-button {
+    min-width: 0;
+    padding: 0 8px;
+  }
+
+  .reminder-editor-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .reminder-row {
+    grid-template-columns: 32px 58px minmax(0, 1fr) 34px 34px;
+    gap: 6px;
+    padding: 8px;
+  }
+
+  .reminder-row .icon-button {
+    width: 34px;
+    min-height: 34px;
+  }
+
+  .reminder-enable-control {
+    width: 32px;
   }
 
   .update-banner {

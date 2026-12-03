@@ -17,6 +17,7 @@ const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash, randomBytes } = require("node:crypto");
+const { createReminderStore } = require("./recurringReminders.cjs");
 
 const APP_NAME = "Sherlly Assistant";
 const APP_USER_MODEL_ID = "com.sherlly.assistant";
@@ -44,6 +45,9 @@ let updateStatus = {
 let updateCheckPromise = null;
 let updateDownloadPromise = null;
 let pendingInstallAfterDownload = false;
+let isQuitting = false;
+let reminderCheckTimer = null;
+let reminderStore;
 
 const defaultData = {
   tasks: [],
@@ -239,6 +243,16 @@ function writeDataFile(data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, JSON.stringify(normalized, null, 2), "utf8");
   return normalized;
+}
+
+function checkRecurringReminders() {
+  try {
+    for (const reminder of reminderStore.takeDue()) {
+      notify({ title: "Sherlly 每日提醒", body: reminder.title });
+    }
+  } catch (error) {
+    console.error("Failed to check Sherlly reminders:", error);
+  }
 }
 
 function normalizeRendererUrl(value) {
@@ -696,6 +710,15 @@ function createWindow() {
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
+
+  mainWindow.on("close", (event) => {
+    if (isQuitting || !tray || !reminderStore?.hasEnabled()) {
+      return;
+    }
+
+    event.preventDefault();
+    mainWindow.hide();
+  });
 }
 
 function createTray() {
@@ -994,8 +1017,12 @@ Menu.setApplicationMenu(null);
 
 app.whenReady().then(() => {
   setupAutoUpdates();
+  reminderStore = createReminderStore(path.join(app.getPath("userData"), "sherlly-reminders.json"));
 
   ipcMain.handle("sherlly:load-data", () => readDataFile());
+  ipcMain.handle("sherlly:list-reminders", () => reminderStore.list());
+  ipcMain.handle("sherlly:save-reminder", (_event, draft) => reminderStore.save(draft));
+  ipcMain.handle("sherlly:delete-reminder", (_event, id) => reminderStore.remove(id));
   ipcMain.handle("sherlly:save-data", (_event, data) => writeDataFile(data));
   ipcMain.handle("sherlly:get-device-key", () => getDeviceKey());
   ipcMain.handle("sherlly:get-shortcut-status", () => ({
@@ -1026,6 +1053,8 @@ app.whenReady().then(() => {
   createWindow();
   createTray();
   registerShortcuts();
+  checkRecurringReminders();
+  reminderCheckTimer = setInterval(checkRecurringReminders, 1000);
 
   if (app.isPackaged) {
     setTimeout(() => {
@@ -1046,9 +1075,17 @@ app.on("window-all-closed", () => {
   }
 });
 
+app.on("before-quit", () => {
+  isQuitting = true;
+});
+
 app.on("will-quit", () => {
   stopTrayFlash();
   globalShortcut.unregister(QUICK_CAPTURE_SHORTCUT);
+  if (reminderCheckTimer) {
+    clearInterval(reminderCheckTimer);
+    reminderCheckTimer = null;
+  }
 
   if (clipboardPollTimer) {
     clearInterval(clipboardPollTimer);
