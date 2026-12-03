@@ -1,26 +1,28 @@
 import { describe, expect, it, vi } from "vitest";
 import worker from "../cloudflare/worker.js";
 
-function createWorkerEnv({ apiToken = "configured-api-token" } = {}) {
+const defaultUserDataReader = async () => ({
+  schemaVersion: 1,
+  revision: 0,
+  updatedAt: "2026-07-28T00:00:00.000Z",
+  deviceId: "test-device",
+  checksum: "sha256:test",
+  data: {
+    tasks: [],
+    candidates: [],
+    logs: [],
+    vaultItems: [],
+    tools: [],
+    habits: [],
+    vaultCandidates: [],
+    tombstones: [],
+    settings: { soundEnabled: true, externalConnections: [] },
+  },
+});
+
+function createWorkerEnv({ apiToken = "configured-api-token", readUserData = defaultUserDataReader } = {}) {
   const userDataStub = {
-    read: vi.fn(async () => ({
-      schemaVersion: 1,
-      revision: 0,
-      updatedAt: "2026-07-28T00:00:00.000Z",
-      deviceId: "test-device",
-      checksum: "sha256:test",
-      data: {
-        tasks: [],
-        candidates: [],
-        logs: [],
-        vaultItems: [],
-        tools: [],
-        habits: [],
-        vaultCandidates: [],
-        tombstones: [],
-        settings: { soundEnabled: true, externalConnections: [] },
-      },
-    })),
+    read: vi.fn(readUserData),
   };
 
   const authStub = {
@@ -138,6 +140,29 @@ describe("Cloudflare Worker routing", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ revision: 0 });
     expect(env.__userDataStub.read).toHaveBeenCalledOnce();
+  });
+
+  it("logs the underlying error while returning a safe 500 response", async () => {
+    const error = new Error("SQLite read failed");
+    const env = createWorkerEnv({ readUserData: async () => { throw error; } });
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      const response = await worker.fetch(new Request("https://worker.example/api/data", {
+        headers: { Authorization: "Bearer valid-session-token" },
+      }), env);
+
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ ok: false, message: "服务暂时不可用，请稍后重试" });
+      expect(consoleError).toHaveBeenCalledWith("Worker request failed", expect.objectContaining({
+        method: "GET",
+        pathname: "/api/data",
+        status: 500,
+        message: "SQLite read failed",
+      }));
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it("rejects a data request without a valid session", async () => {

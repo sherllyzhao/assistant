@@ -1500,6 +1500,14 @@ export default {
       return await handleRequest(request, env);
     } catch (error) {
       const status = Number(error.status) || 500;
+      console.error("Worker request failed", {
+        method: request.method,
+        pathname: new URL(request.url).pathname,
+        status,
+        name: error?.name || "Error",
+        message: error?.message || "Unknown error",
+        stack: error?.stack || "",
+      });
       const message = status >= 500 ? "服务暂时不可用，请稍后重试" : error.message || "Worker error";
       return jsonResponse(request, env, { ok: false, message }, status);
     }
