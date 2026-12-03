@@ -144,6 +144,7 @@ import { createDataExport, downloadDataExport, validateDataImport } from "./lib/
 import { runClientDiagnostics } from "./lib/diagnostics.js";
 import { ToolsLibraryPanel } from "./components/ToolsLibraryPanel.jsx";
 import { RemindersPanel } from "./components/RemindersPanel.jsx";
+import { getReminderApi } from "./lib/reminderStore.js";
 
 const filterOptions = [
   { value: "active", label: "未完成" },
@@ -424,6 +425,7 @@ function getVaultBrowserUrl(url) {
 }
 
 function App() {
+  const reminderApi = useMemo(() => getReminderApi(window.sherlly), []);
   const [data, setData] = useState(initialData);
   const [account, setAccount] = useState(() => (cloudSyncEnabled ? getStoredAccount() : null));
   const [authMode, setAuthMode] = useState("login");
@@ -2776,12 +2778,10 @@ function App() {
           <button className="icon-button" type="button" onClick={toggleSound} title="切换声音提醒">
             {data.settings.soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
           </button>
-          {window.sherlly?.listReminders ? (
-            <button className="secondary-button" type="button" onClick={() => setActiveView(activeView === "reminders" ? "tasks" : "reminders")}>
-              <Bell size={17} />
-              {activeView === "reminders" ? "返回任务" : "每日提醒"}
-            </button>
-          ) : null}
+          <button className="secondary-button" type="button" onClick={() => setActiveView(activeView === "reminders" ? "tasks" : "reminders")}>
+            <Bell size={17} />
+            {activeView === "reminders" ? "返回任务" : "每日提醒"}
+          </button>
           <button
             className="icon-button"
             type="button"
@@ -3024,7 +3024,7 @@ function App() {
               ) : null}
             </>
           ) : activeView === "reminders" ? (
-            <RemindersPanel api={window.sherlly} />
+            <RemindersPanel api={reminderApi} />
           ) : activeView === "profile" ? (
               <ProfilePanel
               account={account}
