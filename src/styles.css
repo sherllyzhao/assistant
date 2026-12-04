@@ -4526,20 +4526,117 @@ textarea:focus {
 }
 
 .capture-options {
+  min-width: 0;
   border-block: 1px solid var(--line);
 }
 
 .capture-options summary {
-  padding: 10px 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
   color: var(--ink);
-  font-size: 14px;
   cursor: pointer;
+  list-style: none;
 }
 
-.capture-fields {
+.capture-options summary::-webkit-details-marker {
+  display: none;
+}
+
+.capture-options > summary {
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.capture-options summary svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.capture-options[open] > summary svg,
+.settings-group[open] > summary svg {
+  transform: rotate(180deg);
+}
+
+.capture-options summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
+.settings-pair {
   display: grid;
-  gap: 14px;
-  padding: 4px 0 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.capture-fields > .settings-pair {
+  padding: 4px 0 16px;
+}
+
+.settings-group {
+  min-width: 0;
+  border-top: 1px solid var(--line);
+}
+
+.settings-group > summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding: 2px 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-group > summary:hover {
+  background: var(--surface-muted);
+}
+
+.settings-summary {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-content {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 16px 4px;
+  padding: 2px 4px 2px 12px;
+  border-left: 2px solid var(--line);
+}
+
+.capture-fields :is(label, fieldset, input, select, textarea) {
+  min-width: 0;
+}
+
+.settings-content .slot-options {
+  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.settings-content .slot-option {
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 6px;
+}
+
+.settings-content > button {
+  justify-self: start;
+}
+
+.settings-content > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .capture-controls {

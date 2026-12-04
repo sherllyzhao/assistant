@@ -4,6 +4,7 @@ import {
   Bell,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
   ClipboardList,
   Clock3,
   Columns2,
@@ -409,6 +410,26 @@ function getVaultBrowserUrl(url) {
   return `https://${target}`;
 }
 
+const actionTargets = {
+  url: { label: "网址", placeholder: "https://example.com" },
+  path: { label: "文件或文件夹路径", placeholder: "例如：D:\\合同" },
+  vscode: { label: "项目目录", placeholder: "例如：D:\\项目\\网站" },
+  command: { label: "软件命令", placeholder: "例如：notepad" },
+};
+
+function TaskSettingsGroup({ title, summary, detailsRef, children }) {
+  return (
+    <details className="settings-group" name="task-settings-section" ref={detailsRef}>
+      <summary>
+        <span>{title}</span>
+        <span className="settings-summary" title={summary}>{summary}</span>
+        <ChevronDown size={15} aria-hidden="true" />
+      </summary>
+      <div className="settings-content">{children}</div>
+    </details>
+  );
+}
+
 function App() {
   const reminderApi = useMemo(() => getReminderApi(window.sherlly), []);
   const [data, setData] = useState(initialData);
@@ -464,6 +485,8 @@ function App() {
   const [isViewTransitioning, setIsViewTransitioning] = useState(false);
   const prevActiveViewRef = useRef("tasks");
   const saveTimerRef = useRef(0);
+  const taskSettingsRef = useRef(null);
+  const followUpSettingsRef = useRef(null);
   const titleInputRef = useRef(null);
   const reminderAlertTimersRef = useRef(new Map());
   const speechRecognitionRef = useRef(null);
@@ -1119,6 +1142,15 @@ function App() {
     () => normalizeDailySlots(draft.dailySlotValues, draft.dailyTarget),
     [draft.dailySlotValues, draft.dailyTarget],
   );
+  const slotLabels = dailySlots.filter((slot) => selectedDraftSlots.includes(slot.value)).map((slot) => slot.label);
+  const reminderWindowLabel = [draft.reminderStartAt, draft.reminderEndAt].filter(Boolean).map(formatDateTime).join(" 至 ");
+  const scheduleSummary = [slotLabels.join("、") || "常规计划", reminderWindowLabel].filter(Boolean).join(" · ");
+  const followUpSummary = [draft.waitingFor, draft.followUpAt && formatDateTime(draft.followUpAt)].filter(Boolean).join(" · ")
+    || (draft.followUpNote || draft.followUpDraft ? "已填写" : "未设置");
+  const domainLabel = workDomains.find((item) => item.value === draft.workDomain)?.label;
+  const assignmentSummary = [draft.owner, domainLabel].filter(Boolean).join(" · ") || draft.tags || (draft.note ? "有备注" : draft.source);
+  const actionLabel = launchActionTypes.find((item) => item.value === draft.launchAction.type)?.label || "不设置";
+  const actionTarget = actionTargets[draft.launchAction.type];
   const draftAttachments = useMemo(
     () => normalizeAttachments(draft.attachments),
     [draft.attachments],
@@ -1978,14 +2010,6 @@ function App() {
     });
   }
 
-  function clearDraftSlots() {
-    setDraft((current) => ({
-      ...current,
-      dailySlotValues: [],
-      dailyTarget: 0,
-    }));
-  }
-
   function updateDraftLaunchAction(field, value) {
     setDraft((current) => ({
       ...current,
@@ -1997,6 +2021,10 @@ function App() {
   }
 
   function resetDraft() {
+    if (taskSettingsRef.current) {
+      taskSettingsRef.current.open = false;
+      taskSettingsRef.current.querySelector(".settings-group[open]")?.removeAttribute("open");
+    }
     setDraft(emptyTaskDraft);
     setEditingId("");
   }
@@ -3153,139 +3181,24 @@ function App() {
                 />
               </label>
 
-              <details className="capture-options" key={editingId || "new"} open={Boolean(editingId)}>
-                <summary>更多任务设置</summary>
+              <details className="capture-options" ref={taskSettingsRef} key={editingId || "new"} open={Boolean(editingId)}
+                onInvalidCapture={(event) => {
+                  event.currentTarget.open = true;
+                  const group = event.target.closest(".settings-group");
+                  if (group) group.open = true;
+                }}>
+                <summary><span>更多任务设置</span><ChevronDown size={16} aria-hidden="true" /></summary>
                 <div className="capture-fields">
-                  <div className="form-grid">
-                    <label>
-                      来源
-                      <select value={draft.source} onChange={(event) => updateDraft("source", event.target.value)}>
-                        {withCurrentOption(sourceOptions, draft.source).map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      负责人
-                      <select value={draft.owner} onChange={(event) => updateDraft("owner", event.target.value)}>
-                        <option value="">请选择负责人</option>
-                        {withCurrentOption(ownerOptions, draft.owner).map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      工作域
-                      <select value={draft.workDomain} onChange={(event) => updateDraft("workDomain", event.target.value)}>
-                        <option value="">自动识别</option>
-                        {workDomains.map((domain) => (
-                          <option key={domain.value} value={domain.value}>
-                            {domain.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-
-                  <fieldset className="reminder-window-fieldset">
-                    <legend>预定提醒（可选）</legend>
-                    <div className="form-grid">
-                      <label>
-                        开始
-                        <input
-                          type="datetime-local"
-                          value={draft.reminderStartAt}
-                          onChange={(event) => updateDraft("reminderStartAt", event.target.value)}
-                        />
-                      </label>
-                      <label>
-                        结束
-                        <input
-                          type="datetime-local"
-                          value={draft.reminderEndAt}
-                          onChange={(event) => updateDraft("reminderEndAt", event.target.value)}
-                        />
-                      </label>
-                    </div>
-                  </fieldset>
-
-                  <fieldset className="slot-fieldset">
-                    <legend>每日时段（可选）</legend>
-                    <div className="slot-options">
-                      <label className="slot-option" key="regular-plan">
-                        <input
-                          type="checkbox"
-                          checked={selectedDraftSlots.length === 0}
-                          onChange={clearDraftSlots}
-                        />
-                        <span>常规计划</span>
-                      </label>
-                      {dailySlots.map((slot) => {
-                        return (
-                          <label className="slot-option" key={slot.value}>
-                            <input
-                              type="checkbox"
-                              checked={selectedDraftSlots.includes(slot.value)}
-                              onChange={() => toggleDraftSlot(slot.value)}
-                            />
-                            <span>{slot.label}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                    <p>
-                      {selectedDraftSlots.length === 0
-                        ? "常规计划不显示今日进度，也不会产生错过时段。"
-                        : `已选 ${selectedDraftSlots.length} 次/天；错过某个时段后不会自动补到其他时段。`}
-                    </p>
-                  </fieldset>
-
-                  <fieldset className="action-fieldset">
-                    <legend>执行动作</legend>
-                    <div className="form-grid">
-                      <label>
-                        类型
-                        <select
-                          value={draft.launchAction.type}
-                          onChange={(event) => updateDraftLaunchAction("type", event.target.value)}
-                        >
-                          {launchActionTypes.map((type) => (
-                            <option key={type.value} value={type.value}>
-                              {type.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label>
-                        目标
-                        <input
-                          value={draft.launchAction.target}
-                          onChange={(event) => updateDraftLaunchAction("target", event.target.value)}
-                          placeholder="网址 / 文件夹路径 / code 命令"
-                        />
-                      </label>
-                    </div>
-                    <p>VSCode 项目填写项目目录，例如 E:\项目\秘书；如果 code 命令不可用，会尝试用系统默认方式打开。</p>
-                  </fieldset>
-
-                  <div className="form-grid">
-                    <label>
-                      优先级
-                      <select value={draft.priority} onChange={(event) => updateDraft("priority", event.target.value)}>
-                        {priorities.map((priority) => (
-                          <option key={priority.value} value={priority.value}>
-                            {priority.label} · {priority.reminderMinutes}分钟
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                  <div className="settings-pair">
                     <label>
                       状态
-                      <select value={draft.status} onChange={(event) => updateDraft("status", event.target.value)}>
+                      <select
+                        value={draft.status}
+                        onChange={(event) => {
+                          updateDraft("status", event.target.value);
+                          if (event.target.value === "waiting") followUpSettingsRef.current.open = true;
+                        }}
+                      >
                         {taskStatuses.map((status) => (
                           <option key={status.value} value={status.value}>
                             {status.label}
@@ -3293,28 +3206,73 @@ function App() {
                         ))}
                       </select>
                     </label>
+                    <label>
+                      优先级
+                      <select value={draft.priority} onChange={(event) => updateDraft("priority", event.target.value)}>
+                        {priorities.map((priority) => (
+                          <option key={priority.value} value={priority.value}>
+                            {priority.label} · {priority.reminderMinutes} 分钟
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                   </div>
 
-                  <fieldset className="follow-up-fieldset">
-                    <legend>等待跟进（可选）</legend>
-                    <div className="form-grid">
-                      <label>
-                        等待对象
-                        <input
-                          value={draft.waitingFor}
-                          onChange={(event) => updateDraft("waitingFor", event.target.value)}
-                          placeholder="例如：王总 / 客户 / 同事"
-                        />
-                      </label>
-                      <label>
-                        下次跟进时间
-                        <input
-                          type="datetime-local"
-                          value={draft.followUpAt}
-                          onChange={(event) => updateDraft("followUpAt", event.target.value)}
-                        />
-                      </label>
-                    </div>
+                  <TaskSettingsGroup title="提醒与时段" summary={scheduleSummary}>
+                    <fieldset className="slot-fieldset">
+                      <legend>每日时段</legend>
+                      <div className="slot-options">
+                        {dailySlots.map((slot) => (
+                          <label className="slot-option" key={slot.value}>
+                            <input type="checkbox" checked={selectedDraftSlots.includes(slot.value)} onChange={() => toggleDraftSlot(slot.value)} />
+                            <span>{slot.label}</span>
+                          </label>
+                        ))}
+                      </div>
+                      <p>{selectedDraftSlots.length ? "错过时段后不会自动顺延。" : "留空即为常规计划。"}</p>
+                    </fieldset>
+                    <label>
+                      提醒开始时间
+                      <input
+                        type="datetime-local"
+                        value={draft.reminderStartAt}
+                        required={Boolean(draft.reminderEndAt)}
+                        onChange={(event) => updateDraft("reminderStartAt", event.target.value)}
+                      />
+                    </label>
+                    <label>
+                      提醒结束时间
+                      <input
+                        type="datetime-local"
+                        value={draft.reminderEndAt}
+                        required={Boolean(draft.reminderStartAt)}
+                        ref={(input) => {
+                          const invalidOrder = draft.reminderStartAt && draft.reminderEndAt
+                            && new Date(draft.reminderEndAt) <= new Date(draft.reminderStartAt);
+                          input?.setCustomValidity(invalidOrder ? "结束时间须晚于开始时间。" : "");
+                        }}
+                        onChange={(event) => updateDraft("reminderEndAt", event.target.value)}
+                      />
+                    </label>
+                  </TaskSettingsGroup>
+
+                  <TaskSettingsGroup title="等待跟进" summary={followUpSummary} detailsRef={followUpSettingsRef}>
+                    <label>
+                      等待对象
+                      <input
+                        value={draft.waitingFor}
+                        onChange={(event) => updateDraft("waitingFor", event.target.value)}
+                        placeholder="例如：王总 / 客户 / 同事"
+                      />
+                    </label>
+                    <label>
+                      下次跟进时间
+                      <input
+                        type="datetime-local"
+                        value={draft.followUpAt}
+                        onChange={(event) => updateDraft("followUpAt", event.target.value)}
+                      />
+                    </label>
                     <label>
                       跟进上下文
                       <input
@@ -3329,7 +3287,7 @@ function App() {
                         value={draft.followUpDraft}
                         onChange={(event) => updateDraft("followUpDraft", event.target.value)}
                         rows={3}
-                        placeholder="保存后可在任务详情中生成或编辑"
+                        placeholder="输入催办消息，或用下方按钮生成"
                       />
                     </label>
                     <button
@@ -3345,27 +3303,90 @@ function App() {
                       <MessageSquareText size={17} />
                       生成催办草稿
                     </button>
-                    <p>系统只提醒并生成草稿，不会自动发送消息。</p>
-                  </fieldset>
+                    <p>跟进提醒用于「等待他人」状态。催办草稿需手动发送。</p>
+                  </TaskSettingsGroup>
 
-                  <label>
-                    标签
-                    <input
-                      value={draft.tags}
-                      onChange={(event) => updateDraft("tags", event.target.value)}
-                      placeholder="客户A 报价 合同"
-                    />
-                  </label>
+                  <TaskSettingsGroup title="归属与备注" summary={assignmentSummary}>
+                    <div className="settings-pair">
+                      <label>
+                        负责人
+                        <select value={draft.owner} onChange={(event) => updateDraft("owner", event.target.value)}>
+                          <option value="">请选择负责人</option>
+                          {withCurrentOption(ownerOptions, draft.owner).map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        工作域
+                        <select value={draft.workDomain} onChange={(event) => updateDraft("workDomain", event.target.value)}>
+                          <option value="">自动识别</option>
+                          {workDomains.map((domain) => (
+                            <option key={domain.value} value={domain.value}>
+                              {domain.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        来源
+                        <select value={draft.source} onChange={(event) => updateDraft("source", event.target.value)}>
+                          {withCurrentOption(sourceOptions, draft.source).map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        标签
+                        <input
+                          value={draft.tags}
+                          onChange={(event) => updateDraft("tags", event.target.value)}
+                          placeholder="客户A 报价 合同"
+                        />
+                      </label>
+                    </div>
+                    <label>
+                      备注
+                      <textarea
+                        value={draft.note}
+                        onChange={(event) => updateDraft("note", event.target.value)}
+                        rows={3}
+                        placeholder="粘贴原始上下文或补充说明"
+                      />
+                    </label>
+                  </TaskSettingsGroup>
 
-                  <label>
-                    备注
-                    <textarea
-                      value={draft.note}
-                      onChange={(event) => updateDraft("note", event.target.value)}
-                      rows={3}
-                      placeholder="粘贴原始上下文或补充说明"
-                    />
-                  </label>
+                  <TaskSettingsGroup title="执行动作" summary={actionLabel}>
+                    <label>
+                      动作类型
+                      <select
+                        value={draft.launchAction.type}
+                        onChange={(event) => updateDraftLaunchAction("type", event.target.value)}
+                      >
+                        {launchActionTypes.map((type) => (
+                          <option key={type.value} value={type.value}>
+                            {type.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {actionTarget && (
+                      <label>
+                        {actionTarget.label}
+                        <input
+                          required
+                          pattern=".*\S.*"
+                          value={draft.launchAction.target}
+                          placeholder={actionTarget.placeholder}
+                          onChange={(event) => updateDraftLaunchAction("target", event.target.value)}
+                        />
+                      </label>
+                    )}
+                  </TaskSettingsGroup>
                 </div>
               </details>
 
