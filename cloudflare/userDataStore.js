@@ -1,3 +1,4 @@
+import { DurableObject } from "cloudflare:workers";
 import {
   SYNC_SCHEMA_VERSION,
   createSyncEnvelope,
@@ -26,10 +27,10 @@ function rowToEnvelope(row) {
   };
 }
 
-export class SherllyUserData {
+export class SherllyUserData extends DurableObject {
   constructor(state, env) {
+    super(state, env);
     this.state = state;
-    this.env = env;
     this.state.blockConcurrencyWhile(async () => {
       this.state.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS current_state (

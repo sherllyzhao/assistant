@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import worker from "../cloudflare/worker.js";
+import { DurableObject } from "cloudflare:workers";
+import worker, { SherllyUserData } from "../cloudflare/worker.js";
+
+vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
 
 const defaultUserDataReader = async () => ({
   schemaVersion: 1,
@@ -77,6 +80,10 @@ function createWorkerEnv({ apiToken = "configured-api-token", readUserData = def
 }
 
 describe("Cloudflare Worker routing", () => {
+  it("exports the user data store as an RPC-capable Durable Object", () => {
+    expect(SherllyUserData.prototype).toBeInstanceOf(DurableObject);
+  });
+
   it("routes a valid AI POST before the data endpoint guard", async () => {
     const env = createWorkerEnv();
     const response = await worker.fetch(new Request("https://worker.example/api/ai", {

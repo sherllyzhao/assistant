@@ -170,30 +170,15 @@ const ownerOptions = [
 ];
 
 const viewOptions = [
-  { value: "tasks", label: "任务看板", description: "录入、筛选和推进待办" },
-  { value: "assistant", label: "AI工作台", description: "询问今日、本周和项目进展" },
-  { value: "memory", label: "长期记忆", description: "沉淀联系人、项目和排期习惯" },
-  { value: "connections", label: "外部连接", description: "管理授权范围和撤销记录" },
-  { value: "vault", label: "安全速记", description: "保存账号、密码和密钥" },
-  { value: "report", label: "工作日报", description: "查看日报概览与日志明细" },
-  { value: "tools", label: "工具库", description: "查询和管理常用小工具" },
+  { value: "tasks", label: "任务看板", icon: ClipboardList },
+  { value: "assistant", label: "AI工作台", icon: MessageSquareText },
+  { value: "memory", label: "长期记忆", icon: Wand2 },
+  { value: "vault", label: "安全速记", icon: ShieldCheck },
+  { value: "report", label: "工作日报", icon: FileText },
+  { value: "tools", label: "工具库", icon: ListChecks },
+  { value: "connections", label: "外部连接", icon: ExternalLink },
+  { value: "split", label: "任务与速记分屏", icon: Columns2 },
 ];
-
-const primaryFeatureOptions = [
-  { value: "assistant", label: "AI工作台", description: "询问今日、本周和项目进展" },
-  { value: "memory", label: "长期记忆", description: "沉淀联系人、项目和排期习惯" },
-  { value: "vault", label: "安全速记", description: "保存账号、密码和密钥" },
-  { value: "report", label: "工作日报", description: "查看日报概览与日志明细" },
-  { value: "tools", label: "工具库", description: "查询和管理常用小工具" },
-];
-
-const featureIcons = {
-  assistant: MessageSquareText,
-  memory: Wand2,
-  vault: ShieldCheck,
-  report: FileText,
-  tools: ListChecks,
-};
 
 const assistantIntentIcons = {
   help: HelpCircle,
@@ -2092,6 +2077,7 @@ function App() {
     setActiveView("tasks");
     setEditingId(task.id);
     setDraft(taskToDraft(task));
+    window.requestAnimationFrame(focusTaskTitle);
   }
 
   function copyTask(task) {
@@ -2858,21 +2844,47 @@ function App() {
         </section>
       ) : null}
 
-      <MobileHomePanel
-        captureStatus={mobileCaptureStatus}
-        isVoiceListening={isVoiceListening}
-        now={currentTime}
-        onAddToCalendar={downloadTaskCalendar}
-        onCompleteTask={completeMobileTask}
-        onOpenFullBoard={() => setActiveView("tasks")}
-        onQuickTextChange={setMobileQuickText}
-        onStartTask={startTask}
-        onStartVoice={startMobileVoiceCapture}
-        onSubmitQuickTask={submitMobileQuickTask}
-        onViewTask={(task) => setDetailTaskId(task.id)}
-        quickText={mobileQuickText}
-        tasks={mobileFocusTasks}
-      />
+      <nav className="workspace-nav" aria-label="工作区导航">
+        <div className="workspace-links">
+          {viewOptions.map(({ value, label, icon: Icon }) => (
+            <button
+              type="button"
+              key={value}
+              aria-current={activeView === value ? "page" : undefined}
+              onClick={() => setActiveView(value)}
+            >
+              <Icon size={16} aria-hidden="true" />
+              {label}
+            </button>
+          ))}
+        </div>
+        <label className="workspace-picker">
+          工作区
+          <select value={activeView} onChange={(event) => setActiveView(event.target.value)}>
+            {viewOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            {activeView === "profile" && <option value="profile">个人信息</option>}
+            {activeView === "reminders" && <option value="reminders">每日提醒</option>}
+          </select>
+        </label>
+      </nav>
+
+      {activeView === "tasks" && (
+        <MobileHomePanel
+          captureStatus={mobileCaptureStatus}
+          isVoiceListening={isVoiceListening}
+          now={currentTime}
+          onAddToCalendar={downloadTaskCalendar}
+          onCompleteTask={completeMobileTask}
+          onOpenFullBoard={() => document.getElementById("workspace-layout")?.scrollIntoView({ block: "start" })}
+          onQuickTextChange={setMobileQuickText}
+          onStartTask={startTask}
+          onStartVoice={startMobileVoiceCapture}
+          onSubmitQuickTask={submitMobileQuickTask}
+          onViewTask={(task) => setDetailTaskId(task.id)}
+          quickText={mobileQuickText}
+          tasks={mobileFocusTasks}
+        />
+      )}
 
       {["tasks", "reminders"].includes(activeView) ? null : (
       <section className="metrics-grid" aria-label="任务概览">
@@ -2883,30 +2895,9 @@ function App() {
       </section>
       )}
 
-      {["tasks", "vault", "split"].includes(activeView) ? (
-        <section className="workspace-layout-bar" aria-label="工作区布局">
-          <div>
-            <strong>任务与速记同屏</strong>
-            <span>{isSplitView ? "两边可独立滚动，边看待办边查账号密码" : "同时查看任务看板和安全速记"}</span>
-          </div>
-          <button
-            className="secondary-button"
-            type="button"
-            aria-pressed={isSplitView}
-            onClick={() => {
-              setActiveView(isSplitView ? "tasks" : "split");
-              window.requestAnimationFrame(() => document.getElementById("workspace-layout")?.scrollIntoView({ block: "start", behavior: "smooth" }));
-            }}
-          >
-            <Columns2 size={17} />
-            {isSplitView ? "退出分屏" : "开启分屏"}
-          </button>
-        </section>
-      ) : null}
-
       <div
         id="workspace-layout"
-        className={`workspace-grid ${["profile", "vault", "memory", "connections", "reminders"].includes(activeView) ? "profile-grid" : ""} ${activeView === "tasks" ? "tasks-dual-column" : ""} ${isSplitView ? "split-workspace" : ""} ${isViewTransitioning ? "is-transitioning" : ""}`}
+        className={`workspace-grid ${["profile", "vault", "memory", "connections", "tools", "reminders"].includes(activeView) ? "profile-grid" : ""} ${activeView === "tasks" ? "tasks-dual-column" : ""} ${isSplitView ? "split-workspace" : ""} ${isViewTransitioning ? "is-transitioning" : ""}`}
         style={isSplitView ? {
           "--split-left": `calc(${splitRatio * 100}% - 8px)`,
           "--split-right": `calc(${(1 - splitRatio) * 100}% - 8px)`,
@@ -2915,19 +2906,9 @@ function App() {
         <section
           className="task-area"
           aria-label={
-            activeView === "reminders" ? "每日提醒" : activeView === "tasks" || isSplitView
-              ? "任务列表"
-              : activeView === "profile"
-                ? "个人信息"
-                : activeView === "vault"
-                  ? "安全速记"
-                  : activeView === "connections"
-                    ? "外部连接"
-                    : activeView === "assistant"
-                      ? "AI工作台"
-                      : activeView === "memory"
-                        ? "长期记忆"
-                        : "工作日报"
+            activeView === "profile" ? "个人信息" :
+            activeView === "reminders" ? "每日提醒" :
+            isSplitView ? "任务看板" : viewOptions.find((option) => option.value === activeView)?.label
           }
         >
           {activeView === "tasks" || isSplitView ? (
@@ -3010,18 +2991,6 @@ function App() {
                 )}
               </div>
 
-              {activeView === "tasks" ? (
-                <div className="connections-entry">
-                  <div>
-                    <strong>外部连接</strong>
-                    <span>管理授权范围和撤销记录</span>
-                  </div>
-                  <button className="secondary-button" type="button" onClick={() => setActiveView("connections")}>
-                    <ExternalLink size={16} />
-                    前往管理
-                  </button>
-                </div>
-              ) : null}
             </>
           ) : activeView === "reminders" ? (
             <RemindersPanel api={reminderApi} />
@@ -3151,31 +3120,9 @@ function App() {
 
         {["profile", "vault", "memory", "connections", "tools", "split", "reminders"].includes(activeView) ? null : (
         <aside className="side-rail" aria-label="录入与候选任务">
-          {activeView === "tasks" ? (
-            <section className="feature-grid" aria-label="功能入口">
-              {primaryFeatureOptions.map((option) => {
-                const FeatureIcon = featureIcons[option.value];
-                return (
-                  <button
-                    key={option.value}
-                    className={`feature-card feature-card-${option.value}`}
-                    type="button"
-                    onClick={() => setActiveView(option.value)}
-                  >
-                    {FeatureIcon ? <FeatureIcon size={20} /> : null}
-                    <div>
-                      <strong>{option.label}</strong>
-                      <span>{option.description}</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </section>
-          ) : null}
           <section className="panel">
             <div className="panel-heading">
               <div>
-                <p className="eyebrow">Capture</p>
                 <h2>{editingId ? "编辑任务" : "任务录入"}</h2>
               </div>
               {editingId ? (
@@ -3183,34 +3130,6 @@ function App() {
                   <X size={18} />
                 </button>
               ) : null}
-            </div>
-
-            <div className="capture-action-bar" aria-label="任务快捷操作">
-              <button className="secondary-button" type="button" onClick={addDraftAttachments} title="添加图片或文件">
-                <Paperclip size={17} />
-                <span>附件</span>
-              </button>
-              <button className="secondary-button" type="button" onClick={pasteClipboardImages} title="粘贴图片">
-                <ClipboardList size={17} />
-                <span>粘贴图片</span>
-              </button>
-              <button className="primary-button" type="submit" form="task-form">
-                <Save size={17} />
-                <span>{editingId ? "保存" : "创建"}</span>
-              </button>
-            </div>
-
-            <div
-              className={`drop-capture ${isDraggingText ? "is-active" : ""}`}
-              onDragLeave={handleTextDragLeave}
-              onDragOver={handleTextDragOver}
-              onDrop={handleTextDrop}
-            >
-              <ClipboardList size={20} />
-              <div>
-                <strong>拖拽文本创建任务</strong>
-                <span>把微信文字拖到这里，Sherlly 会创建任务并把原文放进备注。</span>
-              </div>
             </div>
 
             <form className="task-form" id="task-form" onPaste={handleTaskFormPaste} onSubmit={submitTask}>
@@ -3225,41 +3144,6 @@ function App() {
                 />
               </label>
 
-              <div className="form-grid">
-                <label>
-                  来源
-                  <select value={draft.source} onChange={(event) => updateDraft("source", event.target.value)}>
-                    {withCurrentOption(sourceOptions, draft.source).map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  负责人
-                  <select value={draft.owner} onChange={(event) => updateDraft("owner", event.target.value)}>
-                    <option value="">请选择负责人</option>
-                    {withCurrentOption(ownerOptions, draft.owner).map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  工作域
-                  <select value={draft.workDomain} onChange={(event) => updateDraft("workDomain", event.target.value)}>
-                    <option value="">自动识别</option>
-                    {workDomains.map((domain) => (
-                      <option key={domain.value} value={domain.value}>
-                        {domain.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
               <label>
                 截止时间
                 <input
@@ -3269,239 +3153,283 @@ function App() {
                 />
               </label>
 
-              <fieldset className="reminder-window-fieldset">
-                <legend>预定提醒（可选）</legend>
-                <div className="form-grid">
-                  <label>
-                    开始
-                    <input
-                      type="datetime-local"
-                      value={draft.reminderStartAt}
-                      onChange={(event) => updateDraft("reminderStartAt", event.target.value)}
-                    />
-                  </label>
-                  <label>
-                    结束
-                    <input
-                      type="datetime-local"
-                      value={draft.reminderEndAt}
-                      onChange={(event) => updateDraft("reminderEndAt", event.target.value)}
-                    />
-                  </label>
-                </div>
-              </fieldset>
+              <details className="capture-options" key={editingId || "new"} open={Boolean(editingId)}>
+                <summary>更多任务设置</summary>
+                <div className="capture-fields">
+                  <div className="form-grid">
+                    <label>
+                      来源
+                      <select value={draft.source} onChange={(event) => updateDraft("source", event.target.value)}>
+                        {withCurrentOption(sourceOptions, draft.source).map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      负责人
+                      <select value={draft.owner} onChange={(event) => updateDraft("owner", event.target.value)}>
+                        <option value="">请选择负责人</option>
+                        {withCurrentOption(ownerOptions, draft.owner).map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      工作域
+                      <select value={draft.workDomain} onChange={(event) => updateDraft("workDomain", event.target.value)}>
+                        <option value="">自动识别</option>
+                        {workDomains.map((domain) => (
+                          <option key={domain.value} value={domain.value}>
+                            {domain.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
 
-              <fieldset className="slot-fieldset">
-                <legend>每日时段（可选）</legend>
-                <div className="slot-options">
-                  <label className="slot-option" key="regular-plan">
-                    <input
-                      type="checkbox"
-                      checked={selectedDraftSlots.length === 0}
-                      onChange={clearDraftSlots}
-                    />
-                    <span>常规计划</span>
-                  </label>
-                  {dailySlots.map((slot) => {
-                    return (
-                      <label className="slot-option" key={slot.value}>
+                  <fieldset className="reminder-window-fieldset">
+                    <legend>预定提醒（可选）</legend>
+                    <div className="form-grid">
+                      <label>
+                        开始
+                        <input
+                          type="datetime-local"
+                          value={draft.reminderStartAt}
+                          onChange={(event) => updateDraft("reminderStartAt", event.target.value)}
+                        />
+                      </label>
+                      <label>
+                        结束
+                        <input
+                          type="datetime-local"
+                          value={draft.reminderEndAt}
+                          onChange={(event) => updateDraft("reminderEndAt", event.target.value)}
+                        />
+                      </label>
+                    </div>
+                  </fieldset>
+
+                  <fieldset className="slot-fieldset">
+                    <legend>每日时段（可选）</legend>
+                    <div className="slot-options">
+                      <label className="slot-option" key="regular-plan">
                         <input
                           type="checkbox"
-                          checked={selectedDraftSlots.includes(slot.value)}
-                          onChange={() => toggleDraftSlot(slot.value)}
+                          checked={selectedDraftSlots.length === 0}
+                          onChange={clearDraftSlots}
                         />
-                        <span>{slot.label}</span>
+                        <span>常规计划</span>
                       </label>
-                    );
-                  })}
-                </div>
-                <p>
-                  {selectedDraftSlots.length === 0
-                    ? "常规计划不显示今日进度，也不会产生错过时段。"
-                    : `已选 ${selectedDraftSlots.length} 次/天；错过某个时段后不会自动补到其他时段。`}
-                </p>
-              </fieldset>
+                      {dailySlots.map((slot) => {
+                        return (
+                          <label className="slot-option" key={slot.value}>
+                            <input
+                              type="checkbox"
+                              checked={selectedDraftSlots.includes(slot.value)}
+                              onChange={() => toggleDraftSlot(slot.value)}
+                            />
+                            <span>{slot.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <p>
+                      {selectedDraftSlots.length === 0
+                        ? "常规计划不显示今日进度，也不会产生错过时段。"
+                        : `已选 ${selectedDraftSlots.length} 次/天；错过某个时段后不会自动补到其他时段。`}
+                    </p>
+                  </fieldset>
 
-              <fieldset className="action-fieldset">
-                <legend>执行动作</legend>
-                <div className="form-grid">
-                  <label>
-                    类型
-                    <select
-                      value={draft.launchAction.type}
-                      onChange={(event) => updateDraftLaunchAction("type", event.target.value)}
-                    >
-                      {launchActionTypes.map((type) => (
-                        <option key={type.value} value={type.value}>
-                          {type.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    目标
-                    <input
-                      value={draft.launchAction.target}
-                      onChange={(event) => updateDraftLaunchAction("target", event.target.value)}
-                      placeholder="网址 / 文件夹路径 / code 命令"
-                    />
-                  </label>
-                </div>
-                <p>VSCode 项目填写项目目录，例如 E:\项目\秘书；如果 code 命令不可用，会尝试用系统默认方式打开。</p>
-              </fieldset>
+                  <fieldset className="action-fieldset">
+                    <legend>执行动作</legend>
+                    <div className="form-grid">
+                      <label>
+                        类型
+                        <select
+                          value={draft.launchAction.type}
+                          onChange={(event) => updateDraftLaunchAction("type", event.target.value)}
+                        >
+                          {launchActionTypes.map((type) => (
+                            <option key={type.value} value={type.value}>
+                              {type.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        目标
+                        <input
+                          value={draft.launchAction.target}
+                          onChange={(event) => updateDraftLaunchAction("target", event.target.value)}
+                          placeholder="网址 / 文件夹路径 / code 命令"
+                        />
+                      </label>
+                    </div>
+                    <p>VSCode 项目填写项目目录，例如 E:\项目\秘书；如果 code 命令不可用，会尝试用系统默认方式打开。</p>
+                  </fieldset>
 
-              <div className="form-grid">
-                <label>
-                  优先级
-                  <select value={draft.priority} onChange={(event) => updateDraft("priority", event.target.value)}>
-                    {priorities.map((priority) => (
-                      <option key={priority.value} value={priority.value}>
-                        {priority.label} · {priority.reminderMinutes}分钟
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  状态
-                  <select value={draft.status} onChange={(event) => updateDraft("status", event.target.value)}>
-                    {taskStatuses.map((status) => (
-                      <option key={status.value} value={status.value}>
-                        {status.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <fieldset className="follow-up-fieldset">
-                <legend>等待跟进（可选）</legend>
-                <div className="form-grid">
-                  <label>
-                    等待对象
-                    <input
-                      value={draft.waitingFor}
-                      onChange={(event) => updateDraft("waitingFor", event.target.value)}
-                      placeholder="例如：王总 / 客户 / 同事"
-                    />
-                  </label>
-                  <label>
-                    下次跟进时间
-                    <input
-                      type="datetime-local"
-                      value={draft.followUpAt}
-                      onChange={(event) => updateDraft("followUpAt", event.target.value)}
-                    />
-                  </label>
-                </div>
-                <label>
-                  跟进上下文
-                  <input
-                    value={draft.followUpNote}
-                    onChange={(event) => updateDraft("followUpNote", event.target.value)}
-                    placeholder="例如：确认合同盖章进度"
-                  />
-                </label>
-                <label>
-                  催办草稿
-                  <textarea
-                    value={draft.followUpDraft}
-                    onChange={(event) => updateDraft("followUpDraft", event.target.value)}
-                    rows={3}
-                    placeholder="保存后可在任务详情中生成或编辑"
-                  />
-                </label>
-                <button
-                  className="secondary-button"
-                  type="button"
-                  onClick={() => updateDraft("followUpDraft", createFollowUpDraft({
-                    title: draft.title,
-                    waitingFor: draft.waitingFor,
-                    followUpNote: draft.followUpNote,
-                  }))}
-                  disabled={!draft.title.trim()}
-                >
-                  <MessageSquareText size={17} />
-                  生成催办草稿
-                </button>
-                <p>系统只提醒并生成草稿，不会自动发送消息。</p>
-              </fieldset>
-
-              <label>
-                标签
-                <input
-                  value={draft.tags}
-                  onChange={(event) => updateDraft("tags", event.target.value)}
-                  placeholder="客户A 报价 合同"
-                />
-              </label>
-
-              <label>
-                备注
-                <textarea
-                  value={draft.note}
-                  onChange={(event) => updateDraft("note", event.target.value)}
-                  rows={3}
-                  placeholder="粘贴原始上下文或补充说明"
-                />
-              </label>
-
-              <fieldset className="attachment-fieldset">
-                <legend>附件</legend>
-                <div className="attachment-actions">
-                  <button className="secondary-button full-width" type="button" onClick={addDraftAttachments}>
-                    <Paperclip size={18} />
-                    添加图片或文件
-                  </button>
-                  <button className="secondary-button full-width" type="button" onClick={pasteClipboardImages}>
-                    <ClipboardList size={18} />
-                    粘贴图片
-                  </button>
-                </div>
-                {draftAttachments.length === 0 ? (
-                  <p>暂无附件；桌面端会保存本机文件路径，粘贴图片会随任务一起保存。</p>
-                ) : (
-                  <div className="attachment-list">
-                    {draftAttachments.map((attachment) => (
-                      <article className="attachment-item" key={attachment.id}>
-                        {attachment.type === "image" && attachment.path.startsWith("data:image/") ? (
-                          <img className="attachment-thumb" src={attachment.path} alt="" />
-                        ) : (
-                          <Paperclip size={16} />
-                        )}
-                        <div>
-                          <strong>{attachment.name}</strong>
-                          <span>{attachment.type === "image" ? "图片" : "文件"}</span>
-                        </div>
-                        <div className="attachment-item-actions">
-                          <button
-                            className="icon-button"
-                            type="button"
-                            onClick={() => previewAttachment(attachment)}
-                            title="预览附件"
-                          >
-                            <Eye size={16} />
-                          </button>
-                          <button
-                            className="icon-button danger"
-                            type="button"
-                            onClick={() => removeDraftAttachment(attachment.id)}
-                            title="移除附件"
-                          >
-                            <X size={16} />
-                          </button>
-                        </div>
-                      </article>
-                    ))}
+                  <div className="form-grid">
+                    <label>
+                      优先级
+                      <select value={draft.priority} onChange={(event) => updateDraft("priority", event.target.value)}>
+                        {priorities.map((priority) => (
+                          <option key={priority.value} value={priority.value}>
+                            {priority.label} · {priority.reminderMinutes}分钟
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      状态
+                      <select value={draft.status} onChange={(event) => updateDraft("status", event.target.value)}>
+                        {taskStatuses.map((status) => (
+                          <option key={status.value} value={status.value}>
+                            {status.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                   </div>
-                )}
-              </fieldset>
+
+                  <fieldset className="follow-up-fieldset">
+                    <legend>等待跟进（可选）</legend>
+                    <div className="form-grid">
+                      <label>
+                        等待对象
+                        <input
+                          value={draft.waitingFor}
+                          onChange={(event) => updateDraft("waitingFor", event.target.value)}
+                          placeholder="例如：王总 / 客户 / 同事"
+                        />
+                      </label>
+                      <label>
+                        下次跟进时间
+                        <input
+                          type="datetime-local"
+                          value={draft.followUpAt}
+                          onChange={(event) => updateDraft("followUpAt", event.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <label>
+                      跟进上下文
+                      <input
+                        value={draft.followUpNote}
+                        onChange={(event) => updateDraft("followUpNote", event.target.value)}
+                        placeholder="例如：确认合同盖章进度"
+                      />
+                    </label>
+                    <label>
+                      催办草稿
+                      <textarea
+                        value={draft.followUpDraft}
+                        onChange={(event) => updateDraft("followUpDraft", event.target.value)}
+                        rows={3}
+                        placeholder="保存后可在任务详情中生成或编辑"
+                      />
+                    </label>
+                    <button
+                      className="secondary-button"
+                      type="button"
+                      onClick={() => updateDraft("followUpDraft", createFollowUpDraft({
+                        title: draft.title,
+                        waitingFor: draft.waitingFor,
+                        followUpNote: draft.followUpNote,
+                      }))}
+                      disabled={!draft.title.trim()}
+                    >
+                      <MessageSquareText size={17} />
+                      生成催办草稿
+                    </button>
+                    <p>系统只提醒并生成草稿，不会自动发送消息。</p>
+                  </fieldset>
+
+                  <label>
+                    标签
+                    <input
+                      value={draft.tags}
+                      onChange={(event) => updateDraft("tags", event.target.value)}
+                      placeholder="客户A 报价 合同"
+                    />
+                  </label>
+
+                  <label>
+                    备注
+                    <textarea
+                      value={draft.note}
+                      onChange={(event) => updateDraft("note", event.target.value)}
+                      rows={3}
+                      placeholder="粘贴原始上下文或补充说明"
+                    />
+                  </label>
+                </div>
+              </details>
+
+              {draftAttachments.length > 0 && (
+                <div className="attachment-list">
+                  {draftAttachments.map((attachment) => (
+                    <article className="attachment-item" key={attachment.id}>
+                      {attachment.type === "image" && attachment.path.startsWith("data:image/") ? (
+                        <img className="attachment-thumb" src={attachment.path} alt="" />
+                      ) : (
+                        <Paperclip size={16} />
+                      )}
+                      <div>
+                        <strong>{attachment.name}</strong>
+                        <span>{attachment.type === "image" ? "图片" : "文件"}</span>
+                      </div>
+                      <div className="attachment-item-actions">
+                        <button
+                          className="icon-button"
+                          type="button"
+                          onClick={() => previewAttachment(attachment)}
+                          title="预览附件"
+                        >
+                          <Eye size={16} />
+                        </button>
+                        <button
+                          className="icon-button danger"
+                          type="button"
+                          onClick={() => removeDraftAttachment(attachment.id)}
+                          title="移除附件"
+                        >
+                          <X size={16} />
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+              <div className="capture-controls">
+                <button className="secondary-button" type="button" onClick={addDraftAttachments}>
+                  <Paperclip size={16} /> 附件
+                </button>
+                <button className="secondary-button" type="button" onClick={pasteClipboardImages}>
+                  <ClipboardList size={16} /> 粘贴图片
+                </button>
+                <button className="primary-button" type="submit" disabled={!draft.title.trim()}>
+                  {editingId ? "保存修改" : "创建任务"}
+                </button>
+              </div>
             </form>
+            <div
+              className={`drop-capture ${isDraggingText ? "is-active" : ""}`}
+              onDragLeave={handleTextDragLeave}
+              onDragOver={handleTextDragOver}
+              onDrop={handleTextDrop}
+            >
+              <ClipboardList size={16} />
+              拖入文本即可创建任务
+            </div>
           </section>
 
           <section className="panel">
             <div className="panel-heading">
               <div>
-                <p className="eyebrow">WeChat Intake</p>
                 <h2>候选任务池</h2>
               </div>
               <MessageSquareText size={20} />
@@ -4949,6 +4877,8 @@ function EmptyState({ icon, text }) {
 }
 
 function ScheduleSuggestionsPanel({ onAddToCalendar, onViewTask, suggestions = [] }) {
+  if (suggestions.length === 0) return null;
+
   return (
     <section className="schedule-suggestions-panel" aria-label="今日安排建议">
       <div className="schedule-suggestions-heading">
@@ -4958,50 +4888,46 @@ function ScheduleSuggestionsPanel({ onAddToCalendar, onViewTask, suggestions = [
         </div>
         <CalendarClock size={20} />
       </div>
-      {suggestions.length === 0 ? (
-        <p className="schedule-suggestions-empty">当前没有需要调整的安排。</p>
-      ) : (
-        <div className="schedule-suggestion-list">
-          {suggestions.map((suggestion) => (
-            <article className={`schedule-suggestion-card is-${suggestion.level}`} key={suggestion.id}>
-              <div className="schedule-suggestion-card-heading">
-                <div>
-                  <strong>{suggestion.title}</strong>
-                  <p>{suggestion.reason}</p>
-                </div>
-                <span>{suggestion.type === "habit" ? "习惯" : suggestion.level === "high" ? "优先" : "建议"}</span>
+      <div className="schedule-suggestion-list">
+        {suggestions.map((suggestion) => (
+          <article className={`schedule-suggestion-card is-${suggestion.level}`} key={suggestion.id}>
+            <div className="schedule-suggestion-card-heading">
+              <div>
+                <strong>{suggestion.title}</strong>
+                <p>{suggestion.reason}</p>
               </div>
-              <p className="schedule-suggestion-action">{suggestion.action}</p>
-              {suggestion.tasks.length > 0 ? (
-                <div className="schedule-suggestion-tasks">
-                  {suggestion.tasks.map((task) => (
-                    <div className="schedule-suggestion-task" key={task.id}>
-                      <div>
-                        <strong>{task.title}</strong>
-                        <span>
-                          {getPriorityMeta(task.priority).label}
-                          {task.dueAt ? ` · 截止 ${formatDateTime(task.dueAt)}` : ""}
-                          {task.followUpAt ? ` · 跟进 ${formatDateTime(task.followUpAt)}` : ""}
-                        </span>
-                      </div>
-                      <div className="schedule-suggestion-task-actions">
-                        <button className="icon-button" type="button" onClick={() => onViewTask(task.id)} title="查看任务">
-                          <Eye size={16} />
-                        </button>
-                        {task.dueAt ? (
-                          <button className="icon-button" type="button" onClick={() => onAddToCalendar(task)} title="导出日历">
-                            <CalendarClock size={16} />
-                          </button>
-                        ) : null}
-                      </div>
+              <span>{suggestion.type === "habit" ? "习惯" : suggestion.level === "high" ? "优先" : "建议"}</span>
+            </div>
+            <p className="schedule-suggestion-action">{suggestion.action}</p>
+            {suggestion.tasks.length > 0 ? (
+              <div className="schedule-suggestion-tasks">
+                {suggestion.tasks.map((task) => (
+                  <div className="schedule-suggestion-task" key={task.id}>
+                    <div>
+                      <strong>{task.title}</strong>
+                      <span>
+                        {getPriorityMeta(task.priority).label}
+                        {task.dueAt ? ` · 截止 ${formatDateTime(task.dueAt)}` : ""}
+                        {task.followUpAt ? ` · 跟进 ${formatDateTime(task.followUpAt)}` : ""}
+                      </span>
                     </div>
-                  ))}
-                </div>
-              ) : null}
-            </article>
-          ))}
-        </div>
-      )}
+                    <div className="schedule-suggestion-task-actions">
+                      <button className="icon-button" type="button" onClick={() => onViewTask(task.id)} title="查看任务">
+                        <Eye size={16} />
+                      </button>
+                      {task.dueAt ? (
+                        <button className="icon-button" type="button" onClick={() => onAddToCalendar(task)} title="导出日历">
+                          <CalendarClock size={16} />
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </article>
+        ))}
+      </div>
     </section>
   );
 }
