@@ -2,6 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import {
   SYNC_SCHEMA_VERSION,
   createSyncEnvelope,
+  isSyncSnapshot,
+  missingSyncRecords,
   normalizeSyncData,
   validateEmbeddedImageLimits,
 } from "../src/lib/syncModel.js";
@@ -24,6 +26,23 @@ function rowToEnvelope(row) {
     deviceId: String(row.device_id),
     checksum: String(row.checksum),
     data: normalizeSyncData(JSON.parse(String(row.data_json))),
+  };
+}
+
+async function normalizeStoredEnvelope(envelope) {
+  if (!envelope) {
+    return null;
+  }
+
+  const normalized = await createSyncEnvelope(envelope.data, {
+    revision: envelope.revision,
+    updatedAt: envelope.updatedAt,
+    deviceId: envelope.deviceId,
+  });
+
+  return {
+    ...normalized,
+    schemaVersion: envelope.schemaVersion,
   };
 }
 
@@ -122,7 +141,14 @@ export class SherllyUserData extends DurableObject {
   }
 
   async read() {
-    return this.readCurrent();
+    const current = this.readCurrent();
+    const normalized = await normalizeStoredEnvelope(current);
+
+    if (normalized && normalized.checksum !== current.checksum) {
+      this.saveCurrent(normalized);
+    }
+
+    return normalized;
   }
 
   async initializeLegacy(data) {
@@ -167,7 +193,7 @@ export class SherllyUserData extends DurableObject {
   }
 
   async write(payload) {
-    const baseRevision = Number(payload?.baseRevision);
+    const baseRevision = payload?.baseRevision;
     const schemaVersion = Number(payload?.schemaVersion);
     const deviceId = String(payload?.deviceId || "").trim().slice(0, 128);
 
@@ -187,6 +213,10 @@ export class SherllyUserData extends DurableObject {
         code: "UNSUPPORTED_SCHEMA_VERSION",
         message: `不支持 schemaVersion ${payload?.schemaVersion}`,
       };
+    }
+
+    if (!isSyncSnapshot(payload.data, schemaVersion)) {
+      return { ok: false, status: 422, code: "INVALID_SNAPSHOT", message: "同步数据不完整" };
     }
 
     const imageValidation = validateEmbeddedImageLimits(payload.data);
@@ -216,6 +246,12 @@ export class SherllyUserData extends DurableObject {
         message: "云端数据已被其他设备更新",
         envelope: current,
       };
+    }
+
+    if (current?.checksum === nextEnvelope.checksum) return { ok: true, envelope: current };
+
+    if (current && missingSyncRecords(current.data, nextEnvelope.data).length) {
+      return { ok: false, status: 422, code: "UNCONFIRMED_DELETION", message: "同步缺少删除记录，已保留云端数据" };
     }
 
     nextEnvelope.revision = currentRevision + 1;

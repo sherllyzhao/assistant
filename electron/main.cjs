@@ -31,6 +31,7 @@ const DEV_RENDERER_URL = normalizeRendererUrl(process.env.ELECTRON_RENDERER_URL)
 const APP_ICON_PATH = path.join(__dirname, "..", "assets", "sherlly-logo.png");
 const APP_ALERT_ICON_PATH = path.join(__dirname, "..", "assets", "sherlly-logo-alert.png");
 const APP_WINDOW_ICON_PATH = path.join(__dirname, "..", "assets", "sherlly-icon.ico");
+const MAX_SYNC_LOGS = 20;
 
 let mainWindow = null;
 let tray = null;
@@ -128,7 +129,7 @@ function normalizeData(data) {
   return {
     tasks: Array.isArray(data?.tasks) ? data.tasks : [],
     candidates: Array.isArray(data?.candidates) ? data.candidates : [],
-    logs: Array.isArray(data?.logs) ? data.logs : [],
+    logs: normalizeLogs(data?.logs),
     vaultItems: Array.isArray(data?.vaultItems) ? data.vaultItems : [],
     tools: Array.isArray(data?.tools) ? data.tools : [],
     habits: Array.isArray(data?.habits) ? data.habits : [],
@@ -148,6 +149,18 @@ function hasMeaningfulData(data) {
 
 function getItemTimestamp(item) {
   return new Date(item?.updatedAt || item?.createdAt || item?.detectedAt || 0).getTime();
+}
+
+function normalizeLogs(value) {
+  return Array.isArray(value)
+    ? value.slice()
+      .sort((left, right) => {
+        const leftTime = getItemTimestamp(left);
+        const rightTime = getItemTimestamp(right);
+        return (Number.isFinite(leftTime) ? leftTime : 0) - (Number.isFinite(rightTime) ? rightTime : 0);
+      })
+      .slice(-MAX_SYNC_LOGS)
+    : [];
 }
 
 function mergeItems(currentItems, nextItems) {
@@ -181,7 +194,7 @@ function mergeData(currentData, nextData) {
   return {
     tasks: mergeItems(current.tasks, next.tasks),
     candidates: mergeItems(current.candidates, next.candidates),
-    logs: mergeItems(current.logs, next.logs),
+    logs: normalizeLogs(mergeItems(current.logs, next.logs)),
     vaultItems: mergeItems(current.vaultItems, next.vaultItems),
     tools: mergeItems(current.tools, next.tools),
     habits: mergeItems(current.habits, next.habits),
@@ -1013,6 +1026,8 @@ function setClipboardCapture(enabled) {
 
 app.setName(APP_NAME);
 app.setAppUserModelId(APP_USER_MODEL_ID);
+// Cloudflare HTTP/3 is unreliable on some Windows networks; force the stable TCP path.
+app.commandLine.appendSwitch("disable-quic");
 Menu.setApplicationMenu(null);
 
 app.whenReady().then(() => {

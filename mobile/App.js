@@ -53,7 +53,7 @@ export default function App() {
 function AppContent() {
   const [auth, setAuth] = useState(null);
   const [data, setData] = useState(emptyData);
-  const [revision, setRevision] = useState(0);
+  const [revision, setRevision] = useState(null);
   const [screen, setScreen] = useState("home");
   const [editorTask, setEditorTask] = useState(null);
   const [booting, setBooting] = useState(true);
@@ -97,6 +97,7 @@ function AppContent() {
       const nextAuth = mode === "register"
         ? await register(credentials.username, credentials.password, credentials.displayName)
         : await login(credentials.username, credentials.password);
+      setRevision(null);
       setAuth(nextAuth);
       await refreshData();
     } catch (error) {
@@ -107,6 +108,11 @@ function AppContent() {
   }
 
   async function persistData(nextData) {
+    if (revision === null) {
+      const error = new Error("请先在设置中刷新并加载账号数据");
+      setMessage(error.message);
+      throw error;
+    }
     setBusy(true);
     setMessage("");
     try {
@@ -221,7 +227,7 @@ function AppContent() {
               await clearStoredAuth();
               setAuth(null);
               setData(emptyData);
-              setRevision(0);
+              setRevision(null);
             }}
           />
         )}

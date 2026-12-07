@@ -140,7 +140,8 @@ import {
   startGoogleCalendarOAuth,
   subscribeSyncStatus,
 } from "./lib/storage.js";
-import { createTombstone } from "./lib/syncModel.js";
+import { createDataSession } from "./lib/dataSession.js";
+import { createTombstone, missingSyncRecords } from "./lib/syncModel.js";
 import { createDataExport, downloadDataExport, validateDataImport } from "./lib/dataPortability.js";
 import { runClientDiagnostics } from "./lib/diagnostics.js";
 import { ToolsLibraryPanel } from "./components/ToolsLibraryPanel.jsx";
@@ -432,7 +433,7 @@ function TaskSettingsGroup({ title, summary, detailsRef, children }) {
 
 function App() {
   const reminderApi = useMemo(() => getReminderApi(window.sherlly), []);
-  const [data, setData] = useState(initialData);
+  const [data, displayData] = useState(initialData);
   const [account, setAccount] = useState(() => (cloudSyncEnabled ? getStoredAccount() : null));
   const [authMode, setAuthMode] = useState("login");
   const [authDraft, setAuthDraft] = useState({ username: "", password: "", displayName: "" });
@@ -484,7 +485,7 @@ function App() {
   const [currentTime, setCurrentTime] = useState(() => new Date());
   const [isViewTransitioning, setIsViewTransitioning] = useState(false);
   const prevActiveViewRef = useRef("tasks");
-  const saveTimerRef = useRef(0);
+  const dataSessionRef = useRef(null);
   const taskSettingsRef = useRef(null);
   const followUpSettingsRef = useRef(null);
   const titleInputRef = useRef(null);
@@ -537,136 +538,57 @@ function App() {
     }
   }, [activeView]);
 
-  useEffect(() => {
-    let isCancelled = false;
-
-    if (cloudSyncEnabled && !account) {
-      setData(initialData);
-      setIsLoaded(true);
-      return () => {
-        isCancelled = true;
-      };
-    }
-
-    setIsLoaded(false);
-    loadAppData()
-      .then((loadedData) => {
-        if (isCancelled) {
-          return;
-        }
-
-        setData(loadedData);
-        setAuthError("");
-        setSyncError("");
-        setIsLoaded(true);
-      })
-      .catch((error) => {
-        if (isCancelled) {
-          return;
-        }
-
-        console.error(error);
-
-        if (isAuthRequiredError(error)) {
-          setAccount(null);
-          setAuthError(error.message || "请先登录 Sherlly 账号");
-          setSyncError("");
-          setIsLoaded(true);
-          return;
-        }
-
-        setSyncError(error.message || "云端读取失败，请检查网络或后台服务");
-        setIsLoaded(false);
-      });
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [account?.id]);
-
-  useEffect(() => {
-    if (!isLoaded || (cloudSyncEnabled && !account)) {
-      return;
-    }
-
-    window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(() => {
-      saveAppData(data).catch((error) => {
-        console.error(error);
-
-        if (isAuthRequiredError(error)) {
-          setAccount(null);
-          setAuthError(error.message || "请重新登录 Sherlly 账号");
-          setSyncError("");
-          return;
-        }
-
-        setSyncError(error.message || "云端保存失败，已尽量保留本地缓存");
-      });
-    }, 250);
-
-    return () => window.clearTimeout(saveTimerRef.current);
-  }, [account, data, isLoaded]);
-
-  useEffect(() => {
-    if (!isLoaded || !cloudSyncEnabled || !account) {
-      return;
-    }
-
-    let isCancelled = false;
-
-    const syncFromCloud = () => {
-      loadAppData()
-        .then((cloudData) => {
-          if (isCancelled) {
-            return;
-          }
-
-          setData((current) => {
-            const mergedData = mergeData(cloudData, current);
-            return isSameData(current, mergedData) ? current : mergedData;
-          });
-        })
-        .catch((error) => {
-          console.error(error);
-
-          if (isAuthRequiredError(error)) {
-            setAccount(null);
-            setAuthError(error.message || "请重新登录 Sherlly 账号");
-            setSyncError("");
-            return;
-          }
-
-          setSyncError(error.message || "云端同步失败，请稍后重试");
-        });
-    };
-
-    syncFromCloud();
-    const intervalId = window.setInterval(syncFromCloud, 5000);
-
-    return () => {
-      isCancelled = true;
-      window.clearInterval(intervalId);
-    };
-  }, [account, isLoaded]);
-
-  async function retryCloudSync() {
-    try {
+  function handleSyncError(error) {
+    if (isAuthRequiredError(error)) {
+      setAccount(null);
+      setAuthError(error.message || "请重新登录 Sherlly 账号");
       setSyncError("");
-      await saveAppData(data);
-      setSyncStatus(getSyncStatus(account?.id));
-    } catch (error) {
-      console.error(error);
-
-      if (isAuthRequiredError(error)) {
-        setAccount(null);
-        setAuthError(error.message || "请重新登录 Sherlly 账号");
-        return;
-      }
-
-      setSyncError(error.message || "手动同步失败，请稍后重试");
+    } else {
+      setSyncError(error.message || "同步失败，请稍后重试");
     }
   }
+
+  function retryCloudSync() {
+    const session = dataSessionRef.current;
+    if (!session) return;
+    session.refresh().then(() => {
+      if (dataSessionRef.current === session) setSyncError("");
+    }).catch((error) => {
+      if (dataSessionRef.current === session) handleSyncError(error);
+    });
+  }
+
+  function setData(update) {
+    const session = dataSessionRef.current;
+    session?.edit(update).catch((error) => {
+      if (dataSessionRef.current === session) handleSyncError(error);
+    });
+  }
+
+  useEffect(() => {
+    displayData(initialData);
+    setIsLoaded(false);
+    setSyncError("");
+    if (cloudSyncEnabled && !account) return;
+    const scope = account?.id || "guest";
+    const session = createDataSession({
+      load: (options) => loadAppData(scope, options),
+      save: (next, revision) => saveAppData(next, scope, revision),
+      isSame: isSameData,
+      display(next) {
+        displayData(next);
+        setIsLoaded(true);
+      },
+    });
+    dataSessionRef.current = session;
+    retryCloudSync();
+    const timer = cloudSyncEnabled ? window.setInterval(retryCloudSync, 5000) : null;
+    return () => {
+      window.clearInterval(timer);
+      session.close();
+      dataSessionRef.current = null;
+    };
+  }, [account?.id]);
 
   async function exportAccountData() {
     try {
@@ -711,10 +633,17 @@ function App() {
     }
 
     const nextData = mode === "merge" ? mergeData(data, importPreview.envelope.data) : importPreview.envelope.data;
-    setData(nextData);
-
     try {
-      await saveAppData(nextData);
+      const session = dataSessionRef.current;
+      if (!isLoaded || !session) throw new Error("请先加载账号数据再导入");
+      const deletions = mode === "replace" ? missingSyncRecords(data, nextData) : [];
+      const replacement = deletions.length ? {
+        ...nextData,
+        tombstones: [...nextData.tombstones, ...deletions.map(({ entityType, entityId }) =>
+          createTombstone(entityType, entityId, getSyncDeviceId()))],
+      } : nextData;
+      const result = await session.edit(replacement);
+      if (result?.pending) throw new Error("导入数据已保存在本机，等待云端同步");
       setImportPreview(null);
       setPortabilityStatus({ type: "success", message: mode === "merge" ? "数据已合并并保存。" : "数据已替换并保存，原数据已进入备份。" });
     } catch (error) {
@@ -2647,7 +2576,7 @@ function App() {
       setAccount(auth.user);
       setAuthDraft({ username: authDraft.username, password: "", displayName: authDraft.displayName });
       resetTurnstileToken();
-      setData(initialData);
+      displayData(initialData);
       setIsLoaded(false);
     } catch (error) {
       console.error(error);
@@ -2668,7 +2597,7 @@ function App() {
     }
 
     setAccount(null);
-    setData(initialData);
+    displayData(initialData);
     setPasswordDraft({ currentPassword: "", nextPassword: "", confirmPassword: "" });
     setPasswordStatus({ type: "", message: "" });
     setIsLoaded(true);
@@ -2733,6 +2662,15 @@ function App() {
         turnstileSiteKey={turnstileSiteKey}
         turnstileToken={turnstileToken}
       />
+    );
+  }
+
+  if (!isLoaded) {
+    return (
+      <main className="sync-status-banner" aria-live="polite">
+        <span>{syncError || "正在读取数据…"}</span>
+        {syncError && <button type="button" onClick={retryCloudSync}>重试读取</button>}
+      </main>
     );
   }
 

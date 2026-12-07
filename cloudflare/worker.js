@@ -33,7 +33,7 @@ function normalizeData(data) {
   return {
     tasks: Array.isArray(data?.tasks) ? data.tasks : [],
     candidates: Array.isArray(data?.candidates) ? data.candidates : [],
-    logs: Array.isArray(data?.logs) ? data.logs : [],
+    logs: normalizeLogs(data?.logs),
     vaultItems: Array.isArray(data?.vaultItems) ? data.vaultItems : [],
     settings: {
       ...defaultData.settings,
@@ -46,6 +46,10 @@ function hasOwnField(data, field) {
   return Boolean(data && Object.prototype.hasOwnProperty.call(data, field));
 }
 
+function normalizeLogs(value) {
+  return normalizeSyncData({ logs: value }).logs;
+}
+
 function normalizeDataForSave(data, currentData = defaultData) {
   const current = normalizeData(currentData);
 
@@ -54,7 +58,9 @@ function normalizeDataForSave(data, currentData = defaultData) {
     candidates: hasOwnField(data, "candidates")
       ? (Array.isArray(data.candidates) ? data.candidates : [])
       : current.candidates,
-    logs: hasOwnField(data, "logs") ? (Array.isArray(data.logs) ? data.logs : []) : current.logs,
+    logs: hasOwnField(data, "logs")
+      ? normalizeLogs(data.logs)
+      : current.logs,
     vaultItems: hasOwnField(data, "vaultItems")
       ? (Array.isArray(data.vaultItems) ? data.vaultItems : [])
       : current.vaultItems,

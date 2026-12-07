@@ -1,4 +1,5 @@
 export const SYNC_SCHEMA_VERSION = 3;
+export const MAX_SYNC_LOGS = 20;
 
 export const priorities = [
   { value: "high", label: "高优先级", reminderMinutes: 15 },
@@ -20,11 +21,19 @@ function parseTime(value) {
   return Number.isFinite(time) ? time : NaN;
 }
 
+function normalizeLogs(value) {
+  return Array.isArray(value)
+    ? value.slice()
+      .sort((left, right) => (parseTime(left?.createdAt) || 0) - (parseTime(right?.createdAt) || 0))
+      .slice(-MAX_SYNC_LOGS)
+    : [];
+}
+
 export function normalizeSyncData(data) {
   return {
     tasks: Array.isArray(data?.tasks) ? data.tasks : [],
     candidates: Array.isArray(data?.candidates) ? data.candidates : [],
-    logs: Array.isArray(data?.logs) ? data.logs : [],
+    logs: normalizeLogs(data?.logs),
     vaultItems: Array.isArray(data?.vaultItems) ? data.vaultItems : [],
     tools: Array.isArray(data?.tools) ? data.tools : [],
     habits: Array.isArray(data?.habits) ? data.habits : [],

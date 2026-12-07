@@ -1,4 +1,5 @@
 export const SYNC_SCHEMA_VERSION = 3;
+export const MAX_SYNC_LOGS = 20;
 export const EMBEDDED_IMAGE_LIMITS = Object.freeze({
   perAttachmentBytes: 2 * 1024 * 1024,
   perTaskBytes: 5 * 1024 * 1024,
@@ -30,6 +31,13 @@ function normalizeTimestamp(value) {
 
 function normalizeEntityList(value) {
   return Array.isArray(value) ? value.filter((item) => item && typeof item === "object" && item.id) : [];
+}
+
+function normalizeLogList(value) {
+  return normalizeEntityList(value)
+    .sort((left, right) =>
+      normalizeTimestamp(left.createdAt || left.updatedAt) - normalizeTimestamp(right.createdAt || right.updatedAt))
+    .slice(-MAX_SYNC_LOGS);
 }
 
 export function normalizeTombstones(value) {
@@ -74,7 +82,9 @@ export function normalizeSyncData(data, defaults = DEFAULT_SYNC_DATA) {
   };
 
   for (const collection of entityCollections) {
-    normalized[collection] = normalizeEntityList(data?.[collection]);
+    normalized[collection] = collection === "logs"
+      ? normalizeLogList(data?.[collection])
+      : normalizeEntityList(data?.[collection]);
   }
 
   return normalized;
@@ -134,7 +144,7 @@ export function mergeSyncData(cloudData, localData) {
     merged[collection] = mergeCollection(collection, cloud[collection], local[collection], tombstones);
   }
 
-  return merged;
+  return normalizeSyncData(merged);
 }
 
 function sortForStableJson(value) {
@@ -175,6 +185,61 @@ export async function createSyncEnvelope(data, metadata = {}) {
     checksum: await calculateChecksum(normalized),
     data: normalized,
   };
+}
+
+// Cloud payloads must be complete snapshots before permissive legacy normalization.
+export function isSyncSnapshot(data, schemaVersion) {
+  if (!data?.settings || typeof data.settings !== "object" || Array.isArray(data.settings)) return false;
+  const required = schemaVersion >= 3 ? [...entityCollections, "tombstones"] : ["tasks", "candidates", "logs", "vaultItems"];
+  if (!required.every((key) => Array.isArray(data[key]))) return false;
+  if ("tombstones" in data && (!Array.isArray(data.tombstones) ||
+      !data.tombstones.every((item) => item?.entityType && item.entityId && item.deletedAt))) return false;
+  return entityCollections.every((key) => !(key in data) ||
+    (Array.isArray(data[key]) && data[key].every((item) => item && typeof item === "object" && item.id)));
+}
+
+export function parseSyncSnapshot(value, { allowLegacy = true } = {}) {
+  const wrapped = value && typeof value === "object" && ("data" in value || "revision" in value || "schemaVersion" in value);
+  if (wrapped) {
+    const validRevision = Number.isSafeInteger(value.revision) && value.revision >= 0;
+    const validSchema = Number.isInteger(value.schemaVersion) && value.schemaVersion >= 1 && value.schemaVersion <= SYNC_SCHEMA_VERSION;
+    if (validRevision && validSchema && isSyncSnapshot(value.data, value.schemaVersion)) return normalizeSyncEnvelope(value);
+  } else if (allowLegacy && isSyncSnapshot(value, 1)) {
+    return normalizeSyncEnvelope(value);
+  }
+  throw new Error("云端同步响应缺少有效的数据或版本，请重试读取");
+}
+
+export function parseSyncWriteResponse(body, data, baseRevision, { allowLegacy, normalize = normalizeSyncData } = {}) {
+  const envelope = parseSyncSnapshot(body, { allowLegacy });
+  if (body.revision !== undefined && envelope.revision !== baseRevision && envelope.revision !== baseRevision + 1) {
+    throw new Error("云端保存返回的版本不匹配");
+  }
+  if (stableStringify(normalize(envelope.data)) !== stableStringify(normalize(data))) {
+    throw new Error("云端保存回执与提交的数据不一致");
+  }
+  return envelope;
+}
+
+export function missingSyncRecords(current, next) {
+  const missing = [];
+  for (const collection of entityCollections) {
+    const retained = new Set((next[collection] || []).map((item) => item.id));
+    const deletions = new Map();
+    for (const entry of next.tombstones || []) {
+      if (entry.entityType === collection) {
+        const time = Date.parse(entry.deletedAt);
+        if (Number.isFinite(time)) deletions.set(entry.entityId, Math.max(deletions.get(entry.entityId) ?? -Infinity, time));
+      }
+    }
+    for (const item of current[collection] || []) {
+      const updated = normalizeTimestamp(item.updatedAt || item.createdAt || item.detectedAt);
+      if (!retained.has(item.id) && !(deletions.get(item.id) >= updated)) {
+        missing.push({ entityType: collection, entityId: item.id });
+      }
+    }
+  }
+  return missing;
 }
 
 export function normalizeSyncEnvelope(value) {

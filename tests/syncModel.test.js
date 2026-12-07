@@ -1,13 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  MAX_SYNC_LOGS,
   calculateChecksum,
   createSyncEnvelope,
   createTombstone,
   getEmbeddedImageUsage,
   mergeSyncData,
   normalizeSyncData,
+  parseSyncSnapshot,
   validateEmbeddedImageLimits,
 } from "../src/lib/syncModel.js";
+import { createDataSession } from "../src/lib/dataSession.js";
 import { createDataExport, validateDataImport } from "../src/lib/dataPortability.js";
 
 describe("syncModel", () => {
@@ -32,6 +35,25 @@ describe("syncModel", () => {
 
     expect(merged.tasks).toEqual([]);
     expect(merged.tombstones).toHaveLength(1);
+  });
+
+  it("keeps only the latest logs after normalization and multi-device merges", () => {
+    const logs = Array.from({ length: 25 }, (_, index) => ({
+      id: `log-${index + 1}`,
+      createdAt: new Date(Date.UTC(2026, 11, 1, 0, index)).toISOString(),
+    }));
+
+    expect(normalizeSyncData({ logs }).logs.map((log) => log.id)).toEqual(
+      logs.slice(-MAX_SYNC_LOGS).map((log) => log.id),
+    );
+
+    const merged = mergeSyncData(
+      { logs: logs.filter((_, index) => index % 2 === 0).reverse() },
+      { logs: logs.filter((_, index) => index % 2 === 1).reverse() },
+    );
+
+    expect(merged.logs).toHaveLength(MAX_SYNC_LOGS);
+    expect(merged.logs.map((log) => log.id)).toEqual(logs.slice(-MAX_SYNC_LOGS).map((log) => log.id));
   });
 
   it("produces stable checksums and envelopes", async () => {
@@ -123,5 +145,129 @@ describe("syncModel", () => {
 
     expect(validated.envelope.data.vaultItems[0]).toEqual(exportedVaultItem);
     expect(validated.envelope.checksum).toBe(await calculateChecksum(validated.envelope.data));
+  });
+});
+
+
+describe("account data sync", () => {
+  const scope = "test-account";
+  const key = `sherlly-assistant:v1:data:${scope}`;
+  const records = normalizeSyncData({ tasks: [{ id: "existing" }] });
+  const snapshot = (revision, data = records) => ({ schemaVersion: 3, revision, data, checksum: "sha256:test" });
+  const json = (body, status = 200) => Response.json(body, { status });
+  let storage, api, fetchMock, display, session;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    vi.stubEnv("VITE_SHERLLY_API_URL", "https://test.invalid");
+    const items = new Map();
+    storage = { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => items.set(k, v), removeItem: (k) => items.delete(k) };
+    storage.setItem("sherlly-assistant:auth:v1", JSON.stringify({ user: { id: scope }, token: "test" }));
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: storage }));
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    api = await import("../src/lib/storage.js");
+    display = vi.fn();
+    session = createDataSession({ load: (options) => api.loadAppData(scope, options), save: (data, rev) => api.saveAppData(data, scope, rev), display, isSame: api.isSameData });
+  });
+  afterEach(() => { session.close(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+  it.each(["<html>unavailable</html>", "", '{"ok":true}', '{"revision":0,"schemaVersion":3,"data":{"tasks":[]}}'])
+    ("keeps the loaded view and revision after invalid HTTP 200 %j", async (body) => {
+      fetchMock.mockResolvedValueOnce(json(snapshot(19))).mockResolvedValueOnce(new Response(body)).mockResolvedValueOnce(json(snapshot(19)));
+      await session.refresh();
+      await expect(session.refresh()).rejects.toThrow();
+      await session.refresh();
+      expect(display).toHaveBeenCalledExactlyOnceWith(records);
+      expect(api.getSyncStatus(scope).revision).toBe(19);
+      expect(fetchMock.mock.calls.map(([, options]) => options.method || "GET")).toEqual(["GET", "GET", "GET"]);
+    });
+
+  it("retries a failed initial read without ever submitting the initial empty view", async () => {
+    fetchMock.mockResolvedValueOnce(json({ ok: true })).mockResolvedValueOnce(json(snapshot(7, normalizeSyncData({}))));
+    await expect(session.refresh()).rejects.toThrow();
+    await expect(session.edit(records)).rejects.toThrow();
+    expect(display).not.toHaveBeenCalled();
+    await session.refresh();
+    expect(display.mock.calls[0][0].tasks).toEqual([]);
+    expect(fetchMock.mock.calls.every(([, options]) => !options.method)).toBe(true);
+  });
+
+  it("keeps an edit pending after a malformed write acknowledgement and retries it once", async () => {
+    const edited = normalizeSyncData({ tasks: [{ id: "existing" }, { id: "added" }] });
+    fetchMock.mockResolvedValueOnce(json(snapshot(7))).mockResolvedValueOnce(json({ ok: true }))
+      .mockResolvedValueOnce(json(snapshot(7))).mockResolvedValueOnce(json(snapshot(8, edited)));
+    await session.refresh();
+    await expect(session.edit(edited)).resolves.toMatchObject({ pending: true });
+    expect(api.getSyncStatus(scope)).toMatchObject({ revision: 7, status: "offline-pending" });
+    expect(JSON.parse(storage.getItem(key)).tasks).toEqual(edited.tasks);
+    await session.refresh();
+    expect(storage.getItem(key)).toBeNull();
+    expect(api.getSyncStatus(scope)).toMatchObject({ revision: 8, status: "synced" });
+    expect(fetchMock.mock.calls.map(([, options]) => options.method || "GET")).toEqual(["GET", "PUT", "GET", "PUT"]);
+  });
+
+  it("uses the displayed revision even if another tab advanced the shared revision; rejects malformed conflicts", async () => {
+    fetchMock.mockResolvedValueOnce(json(snapshot(7))).mockResolvedValueOnce(json({ envelope: {} }, 409));
+    await session.refresh();
+    storage.setItem(`sherlly-assistant:sync:v1:${scope}`, JSON.stringify({ revision: 12 }));
+    await session.edit({ ...records, tasks: [...records.tasks, { id: "added" }] });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).baseRevision).toBe(7);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(storage.getItem(key)).toBeTruthy();
+  });
+
+  it("keeps local edits during a poll and applies the merged write result", async () => {
+    const edited = normalizeSyncData({ tasks: [{ id: "existing" }, { id: "local" }] });
+    const cloud = normalizeSyncData({ tasks: [{ id: "existing" }, { id: "remote" }] });
+    const merged = mergeSyncData(cloud, edited);
+    let finishPoll;
+    fetchMock.mockResolvedValueOnce(json(snapshot(7))).mockImplementationOnce(() => new Promise((resolve) => { finishPoll = resolve; }))
+      .mockResolvedValueOnce(json({ envelope: snapshot(8, cloud) }, 409)).mockResolvedValueOnce(json(snapshot(9, merged)));
+    await session.refresh();
+    const poll = session.refresh();
+    await Promise.resolve();
+    const write = session.edit(edited);
+    finishPoll(json(snapshot(8, cloud)));
+    await Promise.all([poll, write]);
+    expect(fetchMock.mock.calls.slice(2).map(([, options]) => JSON.parse(options.body).baseRevision)).toEqual([7, 8]);
+    expect(display).toHaveBeenLastCalledWith(merged);
+  });
+
+  it("serializes rapid edits and never displays the older write over the newer one", async () => {
+    const first = normalizeSyncData({ tasks: [{ id: "existing", title: "first" }] });
+    const second = normalizeSyncData({ tasks: [{ id: "existing", title: "second" }] });
+    let finishWrite;
+    fetchMock.mockResolvedValueOnce(json(snapshot(4))).mockImplementationOnce(() => new Promise((resolve) => { finishWrite = resolve; }))
+      .mockResolvedValueOnce(json(snapshot(6, second)));
+    await session.refresh();
+    const write1 = session.edit(first);
+    await Promise.resolve();
+    const write2 = session.edit(second);
+    finishWrite(json(snapshot(5, first)));
+    await Promise.all([write1, write2]);
+    expect(fetchMock.mock.calls.slice(1).map(([, options]) => JSON.parse(options.body).baseRevision)).toEqual([4, 5]);
+    expect(display.mock.calls.map(([data]) => data.tasks[0].title)).toEqual([undefined, "first", "second"]);
+  });
+
+  it("preserves a settings-only offline edit until the exact snapshot is acknowledged", async () => {
+    const empty = normalizeSyncData({});
+    const changed = normalizeSyncData({ settings: { soundEnabled: false } });
+    fetchMock.mockResolvedValueOnce(json(snapshot(4, empty))).mockResolvedValueOnce(json(snapshot(5, empty)))
+      .mockResolvedValueOnce(json(snapshot(4, empty))).mockResolvedValueOnce(json(snapshot(5, changed)));
+    await session.refresh();
+    await expect(session.edit(changed)).resolves.toMatchObject({ pending: true });
+    expect(JSON.parse(storage.getItem(key)).settings.soundEnabled).toBe(false);
+    await session.refresh();
+    expect(storage.getItem(key)).toBeNull();
+    expect(display).toHaveBeenLastCalledWith(changed);
+  });
+
+  it("accepts the complete legacy Node response and rejects incomplete V3 snapshots", () => {
+    const legacy = { tasks: [], candidates: [], logs: [], vaultItems: [], settings: {} };
+    expect(parseSyncSnapshot(legacy).revision).toBe(0);
+    expect(() => parseSyncSnapshot(legacy, { allowLegacy: false })).toThrow();
+    expect(() => parseSyncSnapshot(snapshot(7, legacy))).toThrow();
+    expect(() => parseSyncSnapshot(snapshot(7, { ...records, tasks: [{}] }))).toThrow();
   });
 });

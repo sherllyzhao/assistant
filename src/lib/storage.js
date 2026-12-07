@@ -3,7 +3,8 @@ import {
   SYNC_SCHEMA_VERSION,
   mergeSyncData,
   normalizeSyncData,
-  normalizeSyncEnvelope,
+  parseSyncSnapshot,
+  parseSyncWriteResponse,
   stableStringify,
   validateEmbeddedImageLimits,
 } from "./syncModel.js";
@@ -112,7 +113,7 @@ function updateSyncState(scope, patch) {
     ...patch,
   };
   writeStorageJson(getSyncStateStorageKey(scope), nextState);
-  window.dispatchEvent(new CustomEvent(syncStatusEventName, { detail: nextState }));
+  if (scope === getCurrentStorageScope()) window.dispatchEvent(new CustomEvent(syncStatusEventName, { detail: nextState }));
   return nextState;
 }
 
@@ -218,9 +219,14 @@ function saveFallbackData(scope, data) {
   writeStorageJson(getScopedFallbackStorageKey(scope), normalizeData(data));
 }
 
-function clearFallbackData(scope) {
-  window.localStorage.removeItem(getScopedFallbackStorageKey(scope));
-  window.localStorage.removeItem(fallbackStorageKey);
+function captureFallback(scope) {
+  return [getScopedFallbackStorageKey(scope), fallbackStorageKey].map((key) => [key, window.localStorage.getItem(key)]);
+}
+
+function clearSavedFallback(entries) {
+  for (const [key, previous] of entries) {
+    if (previous !== null && window.localStorage.getItem(key) === previous) window.localStorage.removeItem(key);
+  }
 }
 
 function hasCompletedMigration(scope) {
@@ -402,22 +408,13 @@ export async function listGoogleCalendarEvents({ timeMin = "", timeMax = "" } = 
   });
 }
 
-async function loadCloudEnvelope() {
-  return normalizeSyncEnvelope(await requestCloud("/api/data", { fallbackMessage: "云端读取失败" }));
+function requireCurrentAuth(scope) {
+  const auth = getStoredAuth();
+  if (!auth || auth.user.id !== scope) throw createAuthRequiredError();
+  return auth;
 }
 
-async function putCloudData(scope, data, baseRevision) {
-  const envelope = normalizeSyncEnvelope(await requestCloud("/api/data", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      schemaVersion: SYNC_SCHEMA_VERSION,
-      baseRevision,
-      deviceId: getDeviceId(),
-      data: normalizeData(data),
-    }),
-    fallbackMessage: "云端保存失败",
-  }));
+function recordSynced(scope, envelope) {
   updateSyncState(scope, {
     revision: envelope.revision,
     checksum: envelope.checksum,
@@ -426,32 +423,33 @@ async function putCloudData(scope, data, baseRevision) {
     status: "synced",
     message: "",
   });
-  clearFallbackData(scope);
-  return envelope;
 }
 
-async function saveCloudData(scope, data) {
-  const normalized = normalizeData(data);
-  const syncState = getSyncState(scope);
-  updateSyncState(scope, { status: "syncing", message: "" });
+async function putCloudData(auth, data, baseRevision) {
+  requireCurrentAuth(auth.user.id);
+  const body = await requestCloud("/api/data", {
+    method: "PUT",
+    authToken: auth.token,
+    signal: AbortSignal.timeout(30000),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ schemaVersion: SYNC_SCHEMA_VERSION, baseRevision, deviceId: getDeviceId(), data }),
+    fallbackMessage: "云端保存失败",
+  });
+  return parseSyncWriteResponse(body, data, baseRevision, {
+    allowLegacy: baseRevision === 0 && !getSyncState(auth.user.id).checksum,
+    normalize: normalizeData,
+  });
+}
 
+async function saveCloudData(auth, data, baseRevision) {
+  updateSyncState(auth.user.id, { status: "syncing", message: "" });
   try {
-    return await putCloudData(scope, normalized, syncState.revision);
+    return await putCloudData(auth, data, baseRevision);
   } catch (error) {
-    if (error.status !== 409 || !error.body?.envelope) {
-      throw error;
-    }
-
-    const currentEnvelope = normalizeSyncEnvelope(error.body.envelope);
-    const merged = mergeData(currentEnvelope.data, normalized);
-    updateSyncState(scope, {
-      revision: currentEnvelope.revision,
-      checksum: currentEnvelope.checksum,
-      updatedAt: currentEnvelope.updatedAt,
-      status: "conflict-resolving",
-      message: "检测到其他设备更新，正在自动合并",
-    });
-    return putCloudData(scope, merged, currentEnvelope.revision);
+    if (error.status !== 409 || !error.body?.envelope) throw error;
+    const current = parseSyncSnapshot(error.body.envelope, { allowLegacy: false });
+    updateSyncState(auth.user.id, { status: "conflict-resolving", message: "检测到其他设备更新，正在自动合并" });
+    return putCloudData(auth, mergeData(current.data, data), current.revision);
   }
 }
 
@@ -554,110 +552,79 @@ export async function logoutAccount() {
   }
 }
 
-export async function loadAppData() {
-  if (cloudApiBaseUrl) {
-    const auth = getStoredAuth();
+export async function loadAppData(scope, { allowFallback = true } = {}) {
+  if (!cloudApiBaseUrl) {
+    const data = window.sherlly?.loadData ? normalizeData(await window.sherlly.loadData()) : getFallbackData("guest");
+    return { data, revision: 0 };
+  }
 
-    if (!auth) {
-      throw createAuthRequiredError();
+  const auth = requireCurrentAuth(scope);
+  const fallback = captureFallback(scope);
+  const previous = getSyncState(scope);
+  try {
+    const body = await requestCloud("/api/data", {
+      authToken: auth.token,
+      signal: AbortSignal.timeout(30000),
+      cache: "no-store",
+      fallbackMessage: "云端读取失败",
+    });
+    let envelope = parseSyncSnapshot(body, { allowLegacy: !previous.checksum && previous.revision === 0 });
+    if (envelope.revision < previous.revision) throw new Error("云端返回了较旧的数据版本，请稍后重试");
+    const local = await loadLocalDataForMigration(scope);
+    requireCurrentAuth(scope);
+    if (hasMeaningfulData(local) || fallback.some(([, raw]) => raw !== null)) {
+      const merged = mergeData(envelope.data, local);
+      if (!isSameData(merged, envelope.data)) envelope = await saveCloudData(auth, merged, envelope.revision);
+      clearSavedFallback(fallback);
+      window.localStorage.removeItem(legacyToolsStorageKey);
     }
-
-    try {
-      const cloudEnvelope = await loadCloudEnvelope();
-      updateSyncState(auth.user.id, {
-        revision: cloudEnvelope.revision,
-        checksum: cloudEnvelope.checksum,
-        updatedAt: cloudEnvelope.updatedAt,
-        lastSyncedAt: new Date().toISOString(),
-        status: "synced",
-        message: "",
-      });
-      const localData = await loadLocalDataForMigration(auth.user.id);
-
-      if (hasMeaningfulData(localData)) {
-        const mergedData = mergeData(cloudEnvelope.data, localData);
-        const savedEnvelope = await saveCloudData(auth.user.id, mergedData);
-        clearFallbackData(auth.user.id);
-        window.localStorage.removeItem(legacyToolsStorageKey);
-        markMigrationComplete(auth.user.id);
-        return savedEnvelope.data;
-      }
-
-      markMigrationComplete(auth.user.id);
-      return cloudEnvelope.data;
-    } catch (error) {
-      console.error(error);
-
-      if (isAuthRequiredError(error)) {
-        clearStoredAuth();
-        throw error;
-      }
-
-      const fallbackData = getFallbackData(auth.user.id);
-
-      if (hasMeaningfulData(fallbackData)) {
-        updateSyncState(auth.user.id, {
-          status: "offline-pending",
-          message: "云端不可用，本地数据等待同步",
-        });
-        return fallbackData;
-      }
-
+    markMigrationComplete(scope);
+    recordSynced(scope, envelope);
+    return envelope;
+  } catch (error) {
+    if (isAuthRequiredError(error)) {
+      if (getStoredAuth()?.token === auth.token) clearStoredAuth();
       throw error;
     }
-  }
-
-  if (window.sherlly?.loadData) {
-    return normalizeData(await window.sherlly.loadData());
-  }
-
-  return getFallbackData("guest");
-}
-
-export async function saveAppData(data) {
-  const normalized = normalizeData(data);
-  const imageValidation = validateEmbeddedImageLimits(normalized);
-
-  if (!imageValidation.ok) {
-    const error = new Error(imageValidation.message);
-    error.code = imageValidation.code;
-    error.status = 413;
+    if (allowFallback && fallback.some(([, raw]) => raw !== null)) {
+      updateSyncState(scope, { status: "offline-pending", message: "云端不可用，本地数据等待同步" });
+      return { data: getFallbackData(scope), revision: 0, pending: true };
+    }
     throw error;
   }
+}
 
-  if (cloudApiBaseUrl) {
-    const auth = getStoredAuth();
+export async function saveAppData(data, scope, baseRevision) {
+  const normalized = normalizeData(data);
+  const validation = validateEmbeddedImageLimits(normalized);
+  if (!validation.ok) throw Object.assign(new Error(validation.message), { code: validation.code, status: 413 });
 
-    if (!auth) {
-      throw createAuthRequiredError();
-    }
-
-    try {
-      const envelope = await saveCloudData(auth.user.id, normalized);
-      return envelope.data;
-    } catch (error) {
-      console.error(error);
-
-      if (isAuthRequiredError(error)) {
-        clearStoredAuth();
-        throw error;
-      }
-
-      saveFallbackData(auth.user.id, normalized);
-      updateSyncState(auth.user.id, {
-        status: "offline-pending",
-        message: error.message || "云端保存失败，本地数据等待同步",
-      });
-      return normalized;
-    }
+  if (!cloudApiBaseUrl) {
+    if (window.sherlly?.saveData) await window.sherlly.saveData(normalized);
+    else saveFallbackData("guest", normalized);
+    return { data: normalized, revision: 0 };
   }
 
-  if (window.sherlly?.saveData) {
-    return window.sherlly.saveData(normalized);
+  const auth = requireCurrentAuth(scope);
+  const fallback = captureFallback(scope);
+  try {
+    const outgoing = fallback.some(([, raw]) => raw !== null)
+      ? mergeData(getFallbackData(scope), normalized) : normalized;
+    const envelope = await saveCloudData(auth, outgoing, baseRevision);
+    clearSavedFallback(fallback);
+    recordSynced(scope, envelope);
+    return envelope;
+  } catch (error) {
+    if (isAuthRequiredError(error)) {
+      if (getStoredAuth()?.token === auth.token) clearStoredAuth();
+      throw error;
+    }
+    const pending = captureFallback(scope).some(([, raw]) => raw !== null)
+      ? mergeData(getFallbackData(scope), normalized) : normalized;
+    saveFallbackData(scope, pending);
+    updateSyncState(scope, { status: "offline-pending", message: error.message || "本地数据等待同步" });
+    return { data: pending, revision: baseRevision, pending: true };
   }
-
-  saveFallbackData("guest", normalized);
-  return normalized;
 }
 
 export async function sendNotification(payload) {

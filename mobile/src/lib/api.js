@@ -1,6 +1,7 @@
+import { parseSyncSnapshot, parseSyncWriteResponse } from "../../../src/lib/syncModel.js";
 import Constants from "expo-constants";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { normalizeSyncData, normalizeSyncEnvelope, SYNC_SCHEMA_VERSION } from "./shared.js";
+import { normalizeSyncData, SYNC_SCHEMA_VERSION } from "./shared.js";
 import { clearStoredAuth, getStoredAuth, saveStoredAuth } from "./authStorage.js";
 
 const DEVICE_ID_KEY = "sherlly.mobile.device-id.v1";
@@ -117,21 +118,23 @@ function unwrapEnvelope(value) {
 }
 
 export async function loadCurrentData() {
-  return normalizeSyncEnvelope(unwrapEnvelope(await request("/api/data")));
+  return parseSyncSnapshot(unwrapEnvelope(await request("/api/data")));
 }
 
 export async function saveCurrentData(data, baseRevision) {
+  if (!Number.isSafeInteger(baseRevision) || baseRevision < 0) throw new Error("请先刷新账号数据再保存");
+  const outgoing = normalizeSyncData(data);
   const envelope = await request("/api/data", {
     method: "PUT",
     body: JSON.stringify({
       schemaVersion: SYNC_SCHEMA_VERSION,
-      baseRevision: Number.isInteger(baseRevision) ? baseRevision : 0,
+      baseRevision,
       deviceId: await getDeviceId(),
-      data: normalizeSyncData(data),
+      data: outgoing,
     }),
   });
 
-  return normalizeSyncEnvelope(unwrapEnvelope(envelope));
+  return parseSyncWriteResponse(unwrapEnvelope(envelope), outgoing, baseRevision, { allowLegacy: baseRevision === 0 });
 }
 
 export { getStoredAuth };

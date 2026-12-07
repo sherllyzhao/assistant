@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { DurableObject } from "cloudflare:workers";
+import { calculateChecksum } from "../src/lib/syncModel.js";
 import worker, { SherllyUserData } from "../cloudflare/worker.js";
 
 vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
@@ -202,5 +203,65 @@ describe("Cloudflare Worker routing", () => {
       message: "请先登录",
     });
     expect(env.__userDataStub.read).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("Durable Object snapshot writes", () => {
+  async function setup() {
+    const envelope = await defaultUserDataReader();
+    envelope.data.tasks = [{ id: "restored" }];
+    const store = { readCurrent: () => envelope, saveBackup: vi.fn(), saveCurrent: vi.fn() };
+    const payload = { schemaVersion: 3, deviceId: "old-client", baseRevision: 0, data: { ...envelope.data, tasks: [] } };
+    return { store, payload, write: () => SherllyUserData.prototype.write.call(store, payload) };
+  }
+  it("rejects a blank or partial upload from an old client even with the correct revision", async () => {
+    const { store, payload, write } = await setup();
+    expect(await write()).toMatchObject({ status: 422, code: "UNCONFIRMED_DELETION" });
+    payload.data = {};
+    expect(await write()).toMatchObject({ status: 422, code: "INVALID_SNAPSHOT" });
+    expect(store.saveBackup).not.toHaveBeenCalled();
+    expect(store.saveCurrent).not.toHaveBeenCalled();
+  });
+  it("keeps a restored record when the submitted deletion predates its latest edit", async () => {
+    const { store, payload, write } = await setup();
+    store.readCurrent().data.tasks[0].updatedAt = "2026-12-07T10:00:00Z";
+    payload.data.tombstones = [{ entityType: "tasks", entityId: "restored", deletedAt: "2026-12-06T10:00:00Z" }];
+    expect(await write()).toMatchObject({ code: "UNCONFIRMED_DELETION" });
+    expect(store.saveCurrent).not.toHaveBeenCalled();
+  });
+  it("keeps the revision and backup history on a repeated identical save", async () => {
+    const { store, payload, write } = await setup();
+    const current = store.readCurrent();
+    current.checksum = await calculateChecksum(current.data);
+    payload.data = current.data;
+    expect(await write()).toEqual({ ok: true, envelope: current });
+    expect(store.saveBackup).not.toHaveBeenCalled();
+    expect(store.saveCurrent).not.toHaveBeenCalled();
+  });
+  it("backs up and saves an intentional deletion of the last record", async () => {
+    const { store, payload, write } = await setup();
+    payload.data.tombstones = [{ entityType: "tasks", entityId: "restored", deletedAt: new Date().toISOString() }];
+    expect(await write()).toMatchObject({ ok: true, envelope: { revision: 1, data: { tasks: [] } } });
+    expect(store.saveBackup).toHaveBeenCalledOnce();
+    expect(store.saveCurrent).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Durable Object snapshot reads", () => {
+  it("trims legacy log history and refreshes its checksum without changing revision", async () => {
+    const logs = Array.from({ length: 25 }, (_, index) => ({ id: `log-${index + 1}` }));
+    const current = await defaultUserDataReader();
+    current.revision = 7;
+    current.checksum = "sha256:legacy-full-history";
+    current.data.logs = logs;
+    const store = { readCurrent: () => current, saveCurrent: vi.fn() };
+
+    const result = await SherllyUserData.prototype.read.call(store);
+
+    expect(result.revision).toBe(7);
+    expect(result.data.logs.map((log) => log.id)).toEqual(logs.slice(-20).map((log) => log.id));
+    expect(result.checksum).toBe(await calculateChecksum(result.data));
+    expect(store.saveCurrent).toHaveBeenCalledExactlyOnceWith(result);
   });
 });

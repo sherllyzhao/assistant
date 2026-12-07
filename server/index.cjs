@@ -23,6 +23,7 @@ const SESSION_TTL_DAYS = Number.parseInt(process.env.SHERLLY_SESSION_TTL_DAYS ||
 const PASSWORD_HASH_ITERATIONS = 310000;
 const PASSWORD_HASH_KEY_LENGTH = 32;
 const PASSWORD_HASH_DIGEST = "sha256";
+const MAX_SYNC_LOGS = 20;
 
 const defaultData = {
   tasks: [],
@@ -37,11 +38,23 @@ const defaultData = {
 let clientPromise = null;
 let indexesPromise = null;
 
+function normalizeLogs(value) {
+  return Array.isArray(value)
+    ? value.slice()
+      .sort((left, right) => {
+        const leftTime = new Date(left?.createdAt || left?.updatedAt || 0).getTime();
+        const rightTime = new Date(right?.createdAt || right?.updatedAt || 0).getTime();
+        return (Number.isFinite(leftTime) ? leftTime : 0) - (Number.isFinite(rightTime) ? rightTime : 0);
+      })
+      .slice(-MAX_SYNC_LOGS)
+    : [];
+}
+
 function normalizeData(data) {
   return {
     tasks: Array.isArray(data?.tasks) ? data.tasks : [],
     candidates: Array.isArray(data?.candidates) ? data.candidates : [],
-    logs: Array.isArray(data?.logs) ? data.logs : [],
+    logs: normalizeLogs(data?.logs),
     vaultItems: Array.isArray(data?.vaultItems) ? data.vaultItems : [],
     settings: {
       ...defaultData.settings,
@@ -62,7 +75,9 @@ function normalizeDataForSave(data, currentData = defaultData) {
     candidates: hasOwnField(data, "candidates")
       ? (Array.isArray(data.candidates) ? data.candidates : [])
       : current.candidates,
-    logs: hasOwnField(data, "logs") ? (Array.isArray(data.logs) ? data.logs : []) : current.logs,
+    logs: hasOwnField(data, "logs")
+      ? normalizeLogs(data.logs)
+      : current.logs,
     vaultItems: hasOwnField(data, "vaultItems")
       ? (Array.isArray(data.vaultItems) ? data.vaultItems : [])
       : current.vaultItems,
