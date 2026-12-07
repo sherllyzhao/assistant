@@ -16,6 +16,7 @@ const entityCollections = [
   "tools",
   "habits",
   "vaultCandidates",
+  "reminders",
 ];
 
 const vaultItemFields = [

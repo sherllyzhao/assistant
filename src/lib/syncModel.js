@@ -1,4 +1,4 @@
-export const SYNC_SCHEMA_VERSION = 3;
+export const SYNC_SCHEMA_VERSION = 4;
 export const EMBEDDED_IMAGE_LIMITS = Object.freeze({
   perAttachmentBytes: 2 * 1024 * 1024,
   perTaskBytes: 5 * 1024 * 1024,
@@ -13,6 +13,7 @@ export const DEFAULT_SYNC_DATA = Object.freeze({
   tools: [],
   habits: [],
   vaultCandidates: [],
+  reminders: [],
   tombstones: [],
   settings: {
     soundEnabled: true,
@@ -21,7 +22,16 @@ export const DEFAULT_SYNC_DATA = Object.freeze({
   },
 });
 
-const entityCollections = ["tasks", "candidates", "logs", "vaultItems", "tools", "habits", "vaultCandidates"];
+const entityCollections = [
+  "tasks",
+  "candidates",
+  "logs",
+  "vaultItems",
+  "tools",
+  "habits",
+  "vaultCandidates",
+  "reminders",
+];
 
 function normalizeTimestamp(value) {
   const timestamp = new Date(value || 0).getTime();
@@ -30,6 +40,38 @@ function normalizeTimestamp(value) {
 
 function normalizeEntityList(value) {
   return Array.isArray(value) ? value.filter((item) => item && typeof item === "object" && item.id) : [];
+}
+
+export function normalizeReminderDefinitions(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.flatMap((item) => {
+    const id = String(item?.id || "").trim();
+    const title = String(item?.title || "").trim().slice(0, 120);
+    const time = String(item?.time || "").trim();
+    const days = [...new Set(Array.isArray(item?.days) ? item.days : [])]
+      .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)
+      .sort((left, right) => left - right);
+
+    if (!id || !title || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) || days.length === 0) {
+      return [];
+    }
+
+    const createdAt = String(item?.createdAt || "").trim();
+    const updatedAt = String(item?.updatedAt || createdAt).trim();
+
+    return [{
+      id,
+      title,
+      time,
+      days,
+      enabled: item?.enabled !== false,
+      ...(createdAt ? { createdAt } : {}),
+      ...(updatedAt ? { updatedAt } : {}),
+    }];
+  });
 }
 
 export function normalizeTombstones(value) {
@@ -74,7 +116,9 @@ export function normalizeSyncData(data, defaults = DEFAULT_SYNC_DATA) {
   };
 
   for (const collection of entityCollections) {
-    normalized[collection] = normalizeEntityList(data?.[collection]);
+    normalized[collection] = collection === "reminders"
+      ? normalizeReminderDefinitions(data?.[collection])
+      : normalizeEntityList(data?.[collection]);
   }
 
   return normalized;

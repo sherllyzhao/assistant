@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { BellRing, Pencil, Plus, Save, Trash2, X } from "lucide-react";
 
 const weekDays = [
@@ -22,31 +22,17 @@ function formatDays(days = []) {
   return weekDays.filter((day) => days.includes(day.value)).map((day) => `周${day.label}`).join("、") || "未选择日期";
 }
 
-export function RemindersPanel({ api }) {
+export function RemindersPanel({ error: runtimeError = "", onDelete, onSave, reminders = [] }) {
   const [draft, setDraft] = useState(createEmptyDraft);
   const [editingId, setEditingId] = useState("");
-  const [reminders, setReminders] = useState([]);
-  const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    let active = true;
-    api.listReminders().then((items) => {
-      if (!active) return;
-      setReminders(items);
-      setReady(true);
-    }).catch(() => {
-      if (active) setError("无法读取本机闹钟，请重新打开此页面。");
-    });
-    return () => { active = false; };
-  }, [api]);
 
   async function updateReminders(action, onSuccess) {
     setBusy(true);
     setError("");
     try {
-      setReminders(await action());
+      await action();
       onSuccess?.();
     } catch {
       setError("未能保存闹钟变更，请重试。");
@@ -63,9 +49,9 @@ export function RemindersPanel({ api }) {
   function submitReminder(event) {
     event.preventDefault();
     const title = draft.title.trim();
-    if (!ready || busy || !title || draft.days.length === 0) return;
+    if (busy || !title || draft.days.length === 0) return;
     const existing = reminders.find((item) => item.id === editingId);
-    updateReminders(() => api.saveReminder({ ...draft, title, id: existing?.id, enabled: existing?.enabled ?? true }), resetDraft);
+    updateReminders(() => onSave({ ...draft, title, id: existing?.id, enabled: existing?.enabled ?? true }), resetDraft);
   }
 
   function editReminder(reminder) {
@@ -91,7 +77,7 @@ export function RemindersPanel({ api }) {
         </div>
         <span className="reminders-runtime-note">关闭窗口后转入托盘；退出 Sherlly 后暂停</span>
       </div>
-      {error ? <p className="sync-error-banner" role="alert">{error}</p> : null}
+      {error || runtimeError ? <p className="sync-error-banner" role="alert">{error || runtimeError}</p> : null}
 
       <form className="reminder-editor" onSubmit={submitReminder}>
         <div className="reminder-editor-fields">
@@ -116,7 +102,7 @@ export function RemindersPanel({ api }) {
         </fieldset>
         <div className="reminder-editor-actions">
           {editingId ? <button className="secondary-button" onClick={resetDraft} type="button"><X size={16} />取消编辑</button> : null}
-          <button className="primary-button" disabled={!ready || busy || !draft.title.trim() || !draft.time || draft.days.length === 0} type="submit">
+          <button className="primary-button" disabled={busy || !draft.title.trim() || !draft.time || draft.days.length === 0} type="submit">
             {editingId ? <Save size={16} /> : <Plus size={16} />}
             {editingId ? "保存修改" : "添加提醒"}
           </button>
@@ -124,12 +110,12 @@ export function RemindersPanel({ api }) {
       </form>
 
       <div className="reminder-list" aria-live="polite">
-        {!ready ? <p className="reminders-loading" role="status">正在读取本机闹钟...</p> : reminders.length === 0 ? (
+        {reminders.length === 0 ? (
           <div className="empty-state"><BellRing size={22} /><span>还没有每日提醒</span></div>
         ) : reminders.slice().sort((left, right) => String(left.time).localeCompare(String(right.time))).map((reminder) => (
           <article className={`reminder-row ${reminder.enabled === false ? "is-disabled" : ""}`} key={reminder.id}>
             <label className="reminder-enable-control" title={reminder.enabled === false ? "启用提醒" : "暂停提醒"}>
-              <input aria-label={`启用 ${reminder.title}`} checked={reminder.enabled} disabled={busy} onChange={() => updateReminders(() => api.saveReminder({ ...reminder, enabled: !reminder.enabled }))} type="checkbox" />
+              <input aria-label={`启用 ${reminder.title}`} checked={reminder.enabled} disabled={busy} onChange={() => updateReminders(() => onSave({ ...reminder, enabled: !reminder.enabled }))} type="checkbox" />
             </label>
             <time className="reminder-time">{reminder.time}</time>
             <div className="reminder-row-copy">
@@ -137,7 +123,7 @@ export function RemindersPanel({ api }) {
               <span>{formatDays(reminder.days)}</span>
             </div>
             <button className="icon-button" disabled={busy} onClick={() => editReminder(reminder)} title="编辑提醒" type="button"><Pencil size={16} /></button>
-            <button className="icon-button danger" disabled={busy} onClick={() => updateReminders(() => api.deleteReminder(reminder.id), () => {
+            <button className="icon-button danger" disabled={busy} onClick={() => updateReminders(() => onDelete(reminder.id), () => {
               if (editingId === reminder.id) resetDraft();
             })} title="删除提醒" type="button"><Trash2 size={16} /></button>
           </article>

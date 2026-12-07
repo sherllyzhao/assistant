@@ -11,13 +11,30 @@ import {
 import { createDataExport, validateDataImport } from "../src/lib/dataPortability.js";
 
 describe("syncModel", () => {
-  it("normalizes all V3 collections", () => {
-    const data = normalizeSyncData({ tasks: [{ id: "task-1" }] });
+  it("normalizes all V4 collections and strips device-only reminder state", () => {
+    const data = normalizeSyncData({
+      tasks: [{ id: "task-1" }],
+      reminders: [{
+        id: "reminder-1",
+        title: "日报",
+        time: "18:00",
+        days: [5, 1, 1],
+        enabled: true,
+        lastOccurrence: "device-only",
+      }],
+    });
 
     expect(data.tasks).toHaveLength(1);
     expect(data.tools).toEqual([]);
     expect(data.habits).toEqual([]);
     expect(data.vaultCandidates).toEqual([]);
+    expect(data.reminders).toEqual([{
+      id: "reminder-1",
+      title: "日报",
+      time: "18:00",
+      days: [1, 5],
+      enabled: true,
+    }]);
     expect(data.tombstones).toEqual([]);
   });
 
@@ -34,6 +51,34 @@ describe("syncModel", () => {
     expect(merged.tombstones).toHaveLength(1);
   });
 
+  it("merges the newest reminder definition and honors reminder tombstones", () => {
+    const merged = mergeSyncData(
+      {
+        reminders: [{
+          id: "reminder-1",
+          title: "旧标题",
+          time: "09:00",
+          days: [1],
+          enabled: true,
+          updatedAt: "2026-12-01T01:00:00.000Z",
+        }],
+      },
+      {
+        reminders: [{
+          id: "reminder-1",
+          title: "新标题",
+          time: "10:00",
+          days: [1],
+          enabled: true,
+          updatedAt: "2026-12-01T02:00:00.000Z",
+        }],
+        tombstones: [createTombstone("reminders", "reminder-1", "device-a", new Date("2026-12-01T03:00:00.000Z"))],
+      },
+    );
+
+    expect(merged.reminders).toEqual([]);
+  });
+
   it("produces stable checksums and envelopes", async () => {
     const left = { tasks: [{ id: "task-1", title: "A" }], settings: { soundEnabled: false } };
     const right = { settings: { soundEnabled: false }, tasks: [{ title: "A", id: "task-1" }] };
@@ -42,7 +87,7 @@ describe("syncModel", () => {
 
     const envelope = await createSyncEnvelope(left, { revision: 4, deviceId: "device-a" });
     expect(envelope.revision).toBe(4);
-    expect(envelope.schemaVersion).toBe(3);
+    expect(envelope.schemaVersion).toBe(4);
     expect(envelope.checksum).toMatch(/^sha256:/);
   });
 
@@ -71,6 +116,7 @@ describe("syncModel", () => {
 
     expect(validated.envelope.revision).toBe(7);
     expect(validated.statistics.tasks).toBe(1);
+    expect(validated.statistics.reminders).toBe(0);
 
     await expect(validateDataImport({
       ...exported,

@@ -16,6 +16,31 @@ function getReminderOccurrenceKey(reminder, now = new Date()) {
   return `${reminder.id}:${date}:${reminder.time}:${days}`;
 }
 
+function normalizeReminderDefinition(draft, existing = null) {
+  const title = typeof draft?.title === "string" ? draft.title.trim() : "";
+  const { id, time, days, enabled } = draft || {};
+
+  if (!id || !title || title.length > 120 || typeof time !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)
+    || !Array.isArray(days) || days.length === 0 || days.length > 7
+    || !days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6)
+    || new Set(days).size !== days.length || typeof enabled !== "boolean") {
+    throw new Error("Invalid reminder");
+  }
+
+  const item = {
+    id,
+    title,
+    time,
+    days: [...days].sort((left, right) => left - right),
+    enabled,
+  };
+
+  if (draft.createdAt) item.createdAt = String(draft.createdAt);
+  if (draft.updatedAt) item.updatedAt = String(draft.updatedAt);
+  if (existing?.lastOccurrence) item.lastOccurrence = existing.lastOccurrence;
+  return item;
+}
+
 function createReminderStore(filePath) {
   let reminders = [];
   let readError;
@@ -44,22 +69,19 @@ function createReminderStore(filePath) {
     },
     hasEnabled: () => reminders.some((item) => item?.enabled === true),
     save(draft) {
-      const title = typeof draft?.title === "string" ? draft.title.trim() : "";
-      const { id, time, days, enabled } = draft || {};
-      if (!title || title.length > 120 || typeof time !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)
-        || !Array.isArray(days) || days.length === 0 || days.length > 7
-        || !days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6)
-        || new Set(days).size !== days.length || typeof enabled !== "boolean") {
-        throw new Error("Invalid reminder");
-      }
+      const id = draft?.id || randomUUID();
       const existing = id ? reminders.find((item) => item?.id === id) : null;
-      if (id && !existing) throw new Error("Reminder not found");
-      const item = { id: existing?.id || randomUUID(), title, time, days: [...days], enabled };
-      if (existing?.lastOccurrence) item.lastOccurrence = existing.lastOccurrence;
+      const item = normalizeReminderDefinition({ ...draft, id }, existing);
       return commit(existing ? reminders.map((entry) => entry === existing ? item : entry) : [...reminders, item]);
     },
     remove(id) {
       return commit(reminders.filter((item) => item?.id !== id));
+    },
+    replace(definitions) {
+      if (!Array.isArray(definitions)) throw new Error("Invalid reminders");
+      const currentById = new Map(reminders.map((reminder) => [reminder.id, reminder]));
+      return commit(definitions.map((definition) =>
+        normalizeReminderDefinition(definition, currentById.get(definition?.id))));
     },
     takeDue(now = new Date()) {
       const due = [];

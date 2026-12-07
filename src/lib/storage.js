@@ -7,10 +7,12 @@ import {
   stableStringify,
   validateEmbeddedImageLimits,
 } from "./syncModel.js";
+import { loadLegacyReminderDefinitions } from "./reminderStore.js";
 
 const fallbackStorageKey = "sherlly-assistant:v1";
 const scopedFallbackStoragePrefix = "sherlly-assistant:v1:data";
 const migrationStoragePrefix = "sherlly-assistant:v1:migrated";
+const reminderMigrationStoragePrefix = "sherlly-assistant:reminders:migrated:v1";
 const authStorageKey = "sherlly-assistant:auth:v1";
 const deviceIdStorageKey = "sherlly-assistant:device:v1";
 const syncStateStoragePrefix = "sherlly-assistant:sync:v1";
@@ -19,6 +21,7 @@ const syncStatusEventName = "sherlly:sync-status";
 const cloudApiBaseUrl = String(import.meta.env.VITE_SHERLLY_API_URL || "").replace(/\/+$/, "");
 const cloudApiToken = String(import.meta.env.VITE_SHERLLY_API_TOKEN || "").trim();
 const turnstileSiteKey = String(import.meta.env.VITE_TURNSTILE_SITE_KEY || "").trim();
+const reminderMigrationReadFailures = new Set();
 
 export const initialData = {
   tasks: [],
@@ -28,6 +31,7 @@ export const initialData = {
   tools: [],
   habits: [],
   vaultCandidates: [],
+  reminders: [],
   tombstones: [],
   settings: {
     soundEnabled: true,
@@ -69,6 +73,10 @@ function getScopedFallbackStorageKey(scope) {
 
 function getMigrationStorageKey(scope) {
   return `${migrationStoragePrefix}:${normalizeStorageScope(scope)}`;
+}
+
+function getReminderMigrationStorageKey(scope) {
+  return `${reminderMigrationStoragePrefix}:${normalizeStorageScope(scope)}`;
 }
 
 function getSyncStateStorageKey(scope) {
@@ -231,29 +239,56 @@ function markMigrationComplete(scope) {
   window.localStorage.setItem(getMigrationStorageKey(scope), "true");
 }
 
-async function loadLocalDataForMigration(scope) {
-  const fallbackData = getFallbackData(scope);
+function hasCompletedReminderMigration(scope) {
+  return window.localStorage.getItem(getReminderMigrationStorageKey(scope)) === "true";
+}
 
-  if (hasCompletedMigration(scope)) {
-    return fallbackData;
+function markReminderMigrationComplete(scope) {
+  if (reminderMigrationReadFailures.has(getReminderMigrationStorageKey(scope))) {
+    return;
   }
 
-  const legacyTools = readStorageJson(legacyToolsStorageKey);
-  const migrationData = mergeData(fallbackData, {
-    ...initialData,
-    tools: Array.isArray(legacyTools) ? legacyTools : [],
-  });
+  window.localStorage.setItem(getReminderMigrationStorageKey(scope), "true");
+}
 
-  if (!window.sherlly?.loadData) {
-    return migrationData;
+async function loadLocalDataForMigration(
+  scope,
+  baseData = getFallbackData(scope),
+  shouldReadElectronData = true,
+) {
+  let migrationData = normalizeData(baseData);
+
+  if (!hasCompletedMigration(scope)) {
+    const legacyTools = readStorageJson(legacyToolsStorageKey);
+    migrationData = mergeData(migrationData, {
+      ...initialData,
+      tools: Array.isArray(legacyTools) ? legacyTools : [],
+    });
+
+    if (shouldReadElectronData && window.sherlly?.loadData) {
+      try {
+        migrationData = mergeData(migrationData, await window.sherlly.loadData());
+      } catch (error) {
+        console.error(error);
+      }
+    }
   }
 
-  try {
-    return mergeData(migrationData, await window.sherlly.loadData());
-  } catch (error) {
-    console.error(error);
-    return migrationData;
+  if (!hasCompletedReminderMigration(scope)) {
+    const migrationKey = getReminderMigrationStorageKey(scope);
+    try {
+      migrationData = mergeData(migrationData, {
+        ...initialData,
+        reminders: await loadLegacyReminderDefinitions(window.sherlly),
+      });
+      reminderMigrationReadFailures.delete(migrationKey);
+    } catch (error) {
+      console.error(error);
+      reminderMigrationReadFailures.add(migrationKey);
+    }
   }
+
+  return migrationData;
 }
 
 function hasMeaningfulData(data) {
@@ -266,6 +301,7 @@ function hasMeaningfulData(data) {
     "tools",
     "habits",
     "vaultCandidates",
+    "reminders",
     "tombstones",
   ].some((collection) => normalized[collection].length > 0);
 }
@@ -580,10 +616,12 @@ export async function loadAppData() {
         clearFallbackData(auth.user.id);
         window.localStorage.removeItem(legacyToolsStorageKey);
         markMigrationComplete(auth.user.id);
+        markReminderMigrationComplete(auth.user.id);
         return savedEnvelope.data;
       }
 
       markMigrationComplete(auth.user.id);
+      markReminderMigrationComplete(auth.user.id);
       return cloudEnvelope.data;
     } catch (error) {
       console.error(error);
@@ -607,11 +645,13 @@ export async function loadAppData() {
     }
   }
 
-  if (window.sherlly?.loadData) {
-    return normalizeData(await window.sherlly.loadData());
-  }
-
-  return getFallbackData("guest");
+  const baseData = window.sherlly?.loadData
+    ? await window.sherlly.loadData()
+    : getFallbackData("guest");
+  const localData = await loadLocalDataForMigration("guest", baseData, false);
+  markMigrationComplete("guest");
+  markReminderMigrationComplete("guest");
+  return localData;
 }
 
 export async function saveAppData(data) {

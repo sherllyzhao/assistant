@@ -145,7 +145,7 @@ import { createDataExport, downloadDataExport, validateDataImport } from "./lib/
 import { runClientDiagnostics } from "./lib/diagnostics.js";
 import { ToolsLibraryPanel } from "./components/ToolsLibraryPanel.jsx";
 import { RemindersPanel } from "./components/RemindersPanel.jsx";
-import { getReminderApi } from "./lib/reminderStore.js";
+import { getReminderRuntime } from "./lib/reminderStore.js";
 
 const filterOptions = [
   { value: "active", label: "未完成" },
@@ -431,7 +431,7 @@ function TaskSettingsGroup({ title, summary, detailsRef, children }) {
 }
 
 function App() {
-  const reminderApi = useMemo(() => getReminderApi(window.sherlly), []);
+  const reminderRuntime = useMemo(() => getReminderRuntime(window.sherlly), []);
   const [data, setData] = useState(initialData);
   const [account, setAccount] = useState(() => (cloudSyncEnabled ? getStoredAccount() : null));
   const [authMode, setAuthMode] = useState("login");
@@ -441,6 +441,7 @@ function App() {
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [syncError, setSyncError] = useState("");
+  const [reminderRuntimeError, setReminderRuntimeError] = useState("");
   const [syncStatus, setSyncStatus] = useState(() => getSyncStatus(account?.id));
   const [googleCalendarStatus, setGoogleCalendarStatus] = useState({ connected: false, scope: "", updatedAt: "" });
   const [googleCalendarEvents, setGoogleCalendarEvents] = useState([]);
@@ -497,6 +498,26 @@ function App() {
     setSyncStatus(getSyncStatus(account?.id));
     return subscribeSyncStatus(setSyncStatus);
   }, [account?.id]);
+
+  useEffect(() => {
+    if (!isLoaded || (cloudSyncEnabled && !account)) {
+      return;
+    }
+
+    let isCancelled = false;
+    reminderRuntime.syncReminders(data.reminders)
+      .then(() => {
+        if (!isCancelled) setReminderRuntimeError("");
+      })
+      .catch((error) => {
+        console.error(error);
+        if (!isCancelled) setReminderRuntimeError("提醒已保存，但本机闹钟更新失败，请重新打开应用。");
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [account, data.reminders, isLoaded, reminderRuntime]);
 
   useEffect(() => {
     if (!cloudSyncEnabled || !account || activeView !== "connections") {
@@ -668,12 +689,56 @@ function App() {
     }
   }
 
+  async function saveRecurringReminder(draft) {
+    const now = new Date().toISOString();
+    const id = draft?.id || createId("reminder");
+
+    setData((current) => {
+      const existing = current.reminders.find((reminder) => reminder.id === id);
+      const reminder = {
+        id,
+        title: String(draft?.title || "").trim(),
+        time: String(draft?.time || ""),
+        days: [...new Set(Array.isArray(draft?.days) ? draft.days : [])].sort((left, right) => left - right),
+        enabled: draft?.enabled !== false,
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+      };
+
+      return {
+        ...current,
+        reminders: existing
+          ? current.reminders.map((item) => item.id === id ? reminder : item)
+          : [...current.reminders, reminder],
+      };
+    });
+
+    await reminderRuntime.requestPermission();
+  }
+
+  function deleteRecurringReminder(reminderId) {
+    setData((current) => {
+      if (!current.reminders.some((reminder) => reminder.id === reminderId)) {
+        return current;
+      }
+
+      return {
+        ...current,
+        reminders: current.reminders.filter((reminder) => reminder.id !== reminderId),
+        tombstones: [
+          ...current.tombstones,
+          createTombstone("reminders", reminderId, getSyncDeviceId()),
+        ],
+      };
+    });
+  }
+
   async function exportAccountData() {
     try {
       const exportDocument = await createDataExport(data, {
         revision: syncStatus.revision,
         deviceId: getSyncDeviceId(),
-        appVersion: "3.0.0",
+        appVersion: "3.1.1",
       });
       downloadDataExport(exportDocument, `sherlly-data-${new Date().toISOString().slice(0, 10)}.json`);
       setPortabilityStatus({ type: "success", message: "数据已导出；本机附件仅保留路径引用。" });
@@ -3021,7 +3086,12 @@ function App() {
 
             </>
           ) : activeView === "reminders" ? (
-            <RemindersPanel api={reminderApi} />
+            <RemindersPanel
+              error={reminderRuntimeError}
+              onDelete={deleteRecurringReminder}
+              onSave={saveRecurringReminder}
+              reminders={data.reminders}
+            />
           ) : activeView === "profile" ? (
               <ProfilePanel
               account={account}
@@ -3804,7 +3874,7 @@ function ProfilePanel({
             <div className="import-preview">
               <p>校验通过 · 导出于 {importPreview.exportedAt || "未知时间"}</p>
               <p>
-                任务 {importPreview.statistics.tasks} · 工具 {importPreview.statistics.tools} · 保险箱 {importPreview.statistics.vaultItems}
+                任务 {importPreview.statistics.tasks} · 提醒 {importPreview.statistics.reminders} · 工具 {importPreview.statistics.tools} · 保险箱 {importPreview.statistics.vaultItems}
               </p>
               <div className="profile-data-actions">
                 <button className="secondary-button" type="button" onClick={() => onApplyImport("merge")}>

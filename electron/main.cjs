@@ -57,6 +57,7 @@ const defaultData = {
   tools: [],
   habits: [],
   vaultCandidates: [],
+  reminders: [],
   tombstones: [],
   settings: {
     soundEnabled: true,
@@ -133,6 +134,7 @@ function normalizeData(data) {
     tools: Array.isArray(data?.tools) ? data.tools : [],
     habits: Array.isArray(data?.habits) ? data.habits : [],
     vaultCandidates: Array.isArray(data?.vaultCandidates) ? data.vaultCandidates : [],
+    reminders: Array.isArray(data?.reminders) ? data.reminders : [],
     tombstones: Array.isArray(data?.tombstones) ? data.tombstones : [],
     settings: {
       ...defaultData.settings,
@@ -142,7 +144,7 @@ function normalizeData(data) {
 }
 
 function hasMeaningfulData(data) {
-  return ["tasks", "candidates", "logs", "vaultItems", "tools", "habits", "vaultCandidates", "tombstones"]
+  return ["tasks", "candidates", "logs", "vaultItems", "tools", "habits", "vaultCandidates", "reminders", "tombstones"]
     .some((collection) => data[collection].length > 0);
 }
 
@@ -186,6 +188,7 @@ function mergeData(currentData, nextData) {
     tools: mergeItems(current.tools, next.tools),
     habits: mergeItems(current.habits, next.habits),
     vaultCandidates: mergeItems(current.vaultCandidates, next.vaultCandidates),
+    reminders: mergeItems(current.reminders, next.reminders),
     tombstones: [...current.tombstones, ...next.tombstones].reduce((items, tombstone) => {
       const key = `${tombstone.entityType}:${tombstone.entityId}`;
       const index = items.findIndex((item) => `${item.entityType}:${item.entityId}` === key);
@@ -1013,6 +1016,8 @@ function setClipboardCapture(enabled) {
 
 app.setName(APP_NAME);
 app.setAppUserModelId(APP_USER_MODEL_ID);
+// Cloudflare HTTP/3 is unreliable on some Windows networks; force the stable TCP path.
+app.commandLine.appendSwitch("disable-quic");
 Menu.setApplicationMenu(null);
 
 app.whenReady().then(() => {
@@ -1023,6 +1028,7 @@ app.whenReady().then(() => {
   ipcMain.handle("sherlly:list-reminders", () => reminderStore.list());
   ipcMain.handle("sherlly:save-reminder", (_event, draft) => reminderStore.save(draft));
   ipcMain.handle("sherlly:delete-reminder", (_event, id) => reminderStore.remove(id));
+  ipcMain.handle("sherlly:sync-reminders", (_event, reminders) => reminderStore.replace(reminders));
   ipcMain.handle("sherlly:save-data", (_event, data) => writeDataFile(data));
   ipcMain.handle("sherlly:get-device-key", () => getDeviceKey());
   ipcMain.handle("sherlly:get-shortcut-status", () => ({

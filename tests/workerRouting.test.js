@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { DurableObject } from "cloudflare:workers";
 import worker, { SherllyUserData } from "../cloudflare/worker.js";
+import { createSyncEnvelope } from "../src/lib/syncModel.js";
 
 vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
 
@@ -202,5 +203,51 @@ describe("Cloudflare Worker routing", () => {
       message: "请先登录",
     });
     expect(env.__userDataStub.read).not.toHaveBeenCalled();
+  });
+});
+
+describe("Durable Object reminder compatibility", () => {
+  it("preserves reminders when a schema v3 client saves a snapshot without the field", async () => {
+    const current = await createSyncEnvelope({
+      reminders: [{
+        id: "reminder-1",
+        title: "日报",
+        time: "18:00",
+        days: [1, 2, 3, 4, 5],
+        enabled: true,
+        updatedAt: "2026-12-07T03:00:00.000Z",
+      }],
+    }, { revision: 7, deviceId: "new-client" });
+    const store = {
+      readCurrent: vi.fn(() => current),
+      saveBackup: vi.fn(),
+      saveCurrent: vi.fn(),
+    };
+
+    const result = await SherllyUserData.prototype.write.call(store, {
+      schemaVersion: 3,
+      baseRevision: 7,
+      deviceId: "old-client",
+      data: {
+        tasks: [{ id: "task-1" }],
+        candidates: [],
+        logs: [],
+        vaultItems: [],
+        tools: [],
+        habits: [],
+        vaultCandidates: [],
+        tombstones: [],
+        settings: {},
+      },
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      envelope: {
+        revision: 8,
+        data: { reminders: current.data.reminders },
+      },
+    });
+    expect(store.saveCurrent).toHaveBeenCalledWith(result.envelope);
   });
 });
