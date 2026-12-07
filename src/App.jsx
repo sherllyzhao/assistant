@@ -660,7 +660,7 @@ function App() {
       const exportDocument = await createDataExport(data, {
         revision: syncStatus.revision,
         deviceId: getSyncDeviceId(),
-        appVersion: "3.1.2",
+        appVersion: "3.1.3",
       });
       downloadDataExport(exportDocument, `sherlly-data-${new Date().toISOString().slice(0, 10)}.json`);
       setPortabilityStatus({ type: "success", message: "数据已导出；本机附件仅保留路径引用。" });
