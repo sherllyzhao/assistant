@@ -75,7 +75,7 @@
           ]
         }
       ],
-      "artifactName": "${productName}-Setup-${version}.${ext}"
+      "artifactName": "Sherlly-Assistant-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
