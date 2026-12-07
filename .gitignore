@@ -12,5 +12,5 @@ debug.log
 /.idea
 /.expo/
 mobile/.expo/
-tests/*
+tests
 /.codex-worktrees
