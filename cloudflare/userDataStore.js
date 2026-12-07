@@ -177,6 +177,7 @@ export class SherllyUserData extends DurableObject {
       "tools",
       "habits",
       "vaultCandidates",
+      "reminders",
       "tombstones",
     ].some((collection) => existingData[collection].length > 0);
 
@@ -215,11 +216,17 @@ export class SherllyUserData extends DurableObject {
       };
     }
 
-    if (!isSyncSnapshot(payload.data, schemaVersion)) {
+    const current = this.readCurrent();
+    const payloadData = schemaVersion < 4
+      && !Object.prototype.hasOwnProperty.call(payload.data, "reminders")
+      ? { ...payload.data, reminders: current?.data?.reminders || [] }
+      : payload.data;
+
+    if (!isSyncSnapshot(payloadData, schemaVersion)) {
       return { ok: false, status: 422, code: "INVALID_SNAPSHOT", message: "同步数据不完整" };
     }
 
-    const imageValidation = validateEmbeddedImageLimits(payload.data);
+    const imageValidation = validateEmbeddedImageLimits(payloadData);
 
     if (!imageValidation.ok) {
       return {
@@ -231,11 +238,10 @@ export class SherllyUserData extends DurableObject {
       };
     }
 
-    const nextEnvelope = await createSyncEnvelope(payload.data, {
+    const nextEnvelope = await createSyncEnvelope(payloadData, {
       revision: 0,
       deviceId,
     });
-    const current = this.readCurrent();
     const currentRevision = current?.revision || 0;
 
     if (baseRevision !== currentRevision) {

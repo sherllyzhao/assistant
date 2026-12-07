@@ -1,4 +1,4 @@
-export const SYNC_SCHEMA_VERSION = 3;
+export const SYNC_SCHEMA_VERSION = 4;
 export const MAX_SYNC_LOGS = 20;
 
 export const priorities = [
@@ -38,6 +38,7 @@ export function normalizeSyncData(data) {
     tools: Array.isArray(data?.tools) ? data.tools : [],
     habits: Array.isArray(data?.habits) ? data.habits : [],
     vaultCandidates: Array.isArray(data?.vaultCandidates) ? data.vaultCandidates : [],
+    reminders: Array.isArray(data?.reminders) ? data.reminders : [],
     tombstones: Array.isArray(data?.tombstones) ? data.tombstones : [],
     settings: {
       ...emptySettings,

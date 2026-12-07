@@ -30,6 +30,7 @@ const defaultData = {
   candidates: [],
   logs: [],
   vaultItems: [],
+  reminders: [],
   settings: {
     soundEnabled: true,
   },
@@ -56,6 +57,7 @@ function normalizeData(data) {
     candidates: Array.isArray(data?.candidates) ? data.candidates : [],
     logs: normalizeLogs(data?.logs),
     vaultItems: Array.isArray(data?.vaultItems) ? data.vaultItems : [],
+    reminders: Array.isArray(data?.reminders) ? data.reminders : [],
     settings: {
       ...defaultData.settings,
       ...(data?.settings && typeof data.settings === "object" ? data.settings : {}),
@@ -81,6 +83,9 @@ function normalizeDataForSave(data, currentData = defaultData) {
     vaultItems: hasOwnField(data, "vaultItems")
       ? (Array.isArray(data.vaultItems) ? data.vaultItems : [])
       : current.vaultItems,
+    reminders: hasOwnField(data, "reminders")
+      ? (Array.isArray(data.reminders) ? data.reminders : [])
+      : current.reminders,
     settings: {
       ...current.settings,
       ...(hasOwnField(data, "settings") && data.settings && typeof data.settings === "object" ? data.settings : {}),
@@ -94,7 +99,8 @@ function hasMeaningfulData(data) {
     normalized.tasks.length > 0 ||
     normalized.candidates.length > 0 ||
     normalized.logs.length > 0 ||
-    normalized.vaultItems.length > 0
+    normalized.vaultItems.length > 0 ||
+    normalized.reminders.length > 0
   );
 }
 
@@ -112,7 +118,8 @@ function shouldBackupBeforeSave(currentData, nextData) {
     (next.tasks.length < current.tasks.length ||
       next.candidates.length < current.candidates.length ||
       next.logs.length < current.logs.length ||
-      next.vaultItems.length < current.vaultItems.length)
+      next.vaultItems.length < current.vaultItems.length ||
+      next.reminders.length < current.reminders.length)
   );
 }
 

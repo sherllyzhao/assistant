@@ -1,7 +1,10 @@
+import { normalizeReminderDefinitions } from "./syncModel.js";
+
 const browserReminderStorageKey = "sherlly-assistant:browser-reminders:v1";
+const legacyReminderTimestamp = new Date(0).toISOString();
 let browserSchedulerStarted = false;
 
-function readBrowserReminders() {
+function readBrowserRuntimeReminders() {
   try {
     const value = JSON.parse(window.localStorage.getItem(browserReminderStorageKey) || "[]");
     return Array.isArray(value) ? value : [];
@@ -10,9 +13,24 @@ function readBrowserReminders() {
   }
 }
 
-function writeBrowserReminders(reminders) {
+function writeBrowserRuntimeReminders(reminders) {
   window.localStorage.setItem(browserReminderStorageKey, JSON.stringify(reminders));
   return reminders;
+}
+
+function withLegacyTimestamps(reminders) {
+  return normalizeReminderDefinitions((Array.isArray(reminders) ? reminders : []).map((reminder) => ({
+    ...reminder,
+    createdAt: reminder?.createdAt || legacyReminderTimestamp,
+    updatedAt: reminder?.updatedAt || reminder?.createdAt || legacyReminderTimestamp,
+  })));
+}
+
+export async function loadLegacyReminderDefinitions(electronApi = window.sherlly) {
+  const reminders = electronApi?.listReminders
+    ? await electronApi.listReminders()
+    : readBrowserRuntimeReminders();
+  return withLegacyTimestamps(reminders);
 }
 
 function getBrowserOccurrenceKey(reminder, now) {
@@ -24,7 +42,7 @@ function checkBrowserReminders() {
   const now = new Date();
   const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   let changed = false;
-  const reminders = readBrowserReminders().map((reminder) => {
+  const reminders = readBrowserRuntimeReminders().map((reminder) => {
     if (reminder.enabled !== true || reminder.time !== time || !reminder.days.includes(now.getDay())) {
       return reminder;
     }
@@ -41,49 +59,84 @@ function checkBrowserReminders() {
     return { ...reminder, lastOccurrence: occurrence };
   });
 
-  if (changed) writeBrowserReminders(reminders);
+  if (changed) {
+    writeBrowserRuntimeReminders(reminders);
+  }
 }
 
 function startBrowserReminderScheduler() {
-  if (browserSchedulerStarted) return;
+  if (browserSchedulerStarted) {
+    return;
+  }
+
   browserSchedulerStarted = true;
   checkBrowserReminders();
   window.setInterval(checkBrowserReminders, 15000);
 }
 
-function createBrowserReminderApi() {
+function createBrowserReminderRuntime() {
   startBrowserReminderScheduler();
 
   return {
-    async listReminders() {
-      return readBrowserReminders();
+    async syncReminders(reminders) {
+      const currentById = new Map(readBrowserRuntimeReminders().map((reminder) => [reminder.id, reminder]));
+      const next = normalizeReminderDefinitions(reminders).map((reminder) => {
+        const lastOccurrence = currentById.get(reminder.id)?.lastOccurrence;
+        return lastOccurrence ? { ...reminder, lastOccurrence } : reminder;
+      });
+      writeBrowserRuntimeReminders(next);
+      return reminders;
     },
-    async saveReminder(draft) {
-      const reminders = readBrowserReminders();
-      const item = {
-        id: draft.id || crypto.randomUUID(),
-        title: String(draft.title || "").trim(),
-        time: String(draft.time || ""),
-        days: [...new Set(draft.days || [])],
-        enabled: draft.enabled === true,
-        ...(draft.lastOccurrence ? { lastOccurrence: draft.lastOccurrence } : {}),
-      };
-      const next = reminders.some((reminder) => reminder.id === item.id)
-        ? reminders.map((reminder) => reminder.id === item.id ? item : reminder)
-        : [...reminders, item];
-      writeBrowserReminders(next);
+    async requestPermission() {
       if ("Notification" in window && Notification.permission === "default") {
         await Notification.requestPermission();
       }
-      return next;
-    },
-    async deleteReminder(id) {
-      const next = readBrowserReminders().filter((reminder) => reminder.id !== id);
-      return writeBrowserReminders(next);
     },
   };
 }
 
-export function getReminderApi(electronApi) {
-  return electronApi?.listReminders ? electronApi : createBrowserReminderApi();
+function createLegacyElectronReminderRuntime(electronApi) {
+  return {
+    async syncReminders(reminders) {
+      const normalized = normalizeReminderDefinitions(reminders);
+      const current = await electronApi.listReminders();
+      const nextIds = new Set(normalized.map((reminder) => reminder.id));
+
+      for (const reminder of normalized) {
+        await electronApi.saveReminder(reminder);
+      }
+
+      for (const reminder of current) {
+        if (!nextIds.has(reminder.id)) {
+          await electronApi.deleteReminder(reminder.id);
+        }
+      }
+
+      return normalized;
+    },
+    async requestPermission() {},
+  };
+}
+
+export function getReminderRuntime(electronApi) {
+  const runtime = electronApi?.syncReminders
+    ? {
+      syncReminders: (reminders) => electronApi.syncReminders(normalizeReminderDefinitions(reminders)),
+      requestPermission: async () => {},
+    }
+    : electronApi?.listReminders && electronApi?.saveReminder && electronApi?.deleteReminder
+      ? createLegacyElectronReminderRuntime(electronApi)
+      : createBrowserReminderRuntime();
+  let syncQueue = Promise.resolve();
+
+  return {
+    requestPermission: runtime.requestPermission,
+    syncReminders(reminders) {
+      const syncOperation = syncQueue
+        .catch(() => {})
+        .then(() => runtime.syncReminders(reminders));
+      syncQueue = syncOperation.catch(() => {});
+      return syncOperation;
+    },
+  };
 }
