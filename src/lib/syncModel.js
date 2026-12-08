@@ -234,7 +234,11 @@ export async function createSyncEnvelope(data, metadata = {}) {
 // Cloud payloads must be complete snapshots before permissive legacy normalization.
 export function isSyncSnapshot(data, schemaVersion) {
   if (!data?.settings || typeof data.settings !== "object" || Array.isArray(data.settings)) return false;
-  const required = schemaVersion >= 3 ? [...entityCollections, "tombstones"] : ["tasks", "candidates", "logs", "vaultItems"];
+  const required = schemaVersion >= 4
+    ? [...entityCollections, "tombstones"]
+    : schemaVersion >= 3
+      ? [...entityCollections.filter((key) => key !== "reminders"), "tombstones"]
+      : ["tasks", "candidates", "logs", "vaultItems"];
   if (!required.every((key) => Array.isArray(data[key]))) return false;
   if ("tombstones" in data && (!Array.isArray(data.tombstones) ||
       !data.tombstones.every((item) => item?.entityType && item.entityId && item.deletedAt))) return false;

@@ -298,4 +298,15 @@ describe("account data sync", () => {
     expect(() => parseSyncSnapshot(snapshot(7, legacy))).toThrow();
     expect(() => parseSyncSnapshot(snapshot(7, { ...records, tasks: [{}] }))).toThrow();
   });
+
+  it("accepts V3 snapshots without reminders but requires them in V4", () => {
+    const { reminders, ...v3Data } = records;
+
+    expect(parseSyncSnapshot(snapshot(7, v3Data)).data.reminders).toEqual([]);
+    expect(() => parseSyncSnapshot({
+      schemaVersion: 4,
+      revision: 7,
+      data: v3Data,
+    })).toThrow();
+  });
 });
