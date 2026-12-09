@@ -33,11 +33,20 @@ function normalizeReminderDefinition(draft, existing = null) {
     time,
     days: [...days].sort((left, right) => left - right),
     enabled,
+    repeatEnabled: draft.repeatEnabled === true,
+    repeatMinutes: Number.isInteger(Number(draft.repeatMinutes)) && Number(draft.repeatMinutes) >= 1 && Number(draft.repeatMinutes) <= 60 ? Number(draft.repeatMinutes) : 5,
   };
 
   if (draft.createdAt) item.createdAt = String(draft.createdAt);
   if (draft.updatedAt) item.updatedAt = String(draft.updatedAt);
   if (existing?.lastOccurrence) item.lastOccurrence = existing.lastOccurrence;
+  const sameSchedule = existing?.enabled && item.enabled && existing.time === item.time
+    && JSON.stringify(existing.days) === JSON.stringify(item.days)
+    && existing.repeatEnabled === item.repeatEnabled && existing.repeatMinutes === item.repeatMinutes;
+  if (sameSchedule && existing.repeatUntil && existing.nextRepeatAt) {
+    item.repeatUntil = existing.repeatUntil;
+    item.nextRepeatAt = existing.nextRepeatAt;
+  }
   return item;
 }
 
@@ -85,12 +94,25 @@ function createReminderStore(filePath) {
     },
     takeDue(now = new Date()) {
       const due = [];
+      const timestamp = now.getTime();
       const next = reminders.map((item) => {
-        if (!isRecurringReminderDue(item, now)) return item;
-        const occurrence = getReminderOccurrenceKey(item, now);
-        if (item.lastOccurrence === occurrence) return item;
-        due.push(item);
-        return { ...item, lastOccurrence: occurrence };
+        if (isRecurringReminderDue(item, now)) {
+          const occurrence = getReminderOccurrenceKey(item, now);
+          if (item.lastOccurrence !== occurrence) {
+            due.push(item);
+            const updated = { ...item, lastOccurrence: occurrence };
+            if (item.repeatEnabled && item.repeatMinutes >= 1 && item.repeatMinutes <= 60) {
+              updated.repeatUntil = timestamp + item.repeatMinutes * 60000;
+              updated.nextRepeatAt = timestamp + 60000;
+            }
+            return updated;
+          }
+        }
+        if (item.enabled && item.repeatEnabled && item.nextRepeatAt && timestamp >= item.nextRepeatAt && item.nextRepeatAt <= item.repeatUntil && timestamp < item.repeatUntil + 15000) {
+          due.push(item);
+          return { ...item, nextRepeatAt: item.nextRepeatAt + (Math.floor((timestamp - item.nextRepeatAt) / 60000) + 1) * 60000 };
+        }
+        return item;
       });
       if (due.length) commit(next);
       return due;

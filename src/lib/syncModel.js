@@ -76,6 +76,8 @@ export function normalizeReminderDefinitions(value) {
       time,
       days,
       enabled: item?.enabled !== false,
+      repeatEnabled: item?.repeatEnabled === true,
+      repeatMinutes: Number.isInteger(Number(item?.repeatMinutes)) && Number(item?.repeatMinutes) >= 1 && Number(item?.repeatMinutes) <= 60 ? Number(item.repeatMinutes) : 5,
       ...(createdAt ? { createdAt } : {}),
       ...(updatedAt ? { updatedAt } : {}),
     }];

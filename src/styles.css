@@ -725,6 +725,25 @@ button:disabled {
   color: white;
 }
 
+.reminder-repeat-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.reminder-repeat-toggle,
+.reminder-repeat-duration {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.reminder-repeat-toggle input { accent-color: var(--accent); }
+.reminder-repeat-duration input { width: 70px; }
+
 .reminder-editor-actions {
   display: flex;
   justify-content: flex-end;

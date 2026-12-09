@@ -60,4 +60,35 @@ describe("recurring reminder runtime store", () => {
     expect(store.replace([])).toEqual([]);
     expect(store.hasEnabled()).toBe(false);
   });
+
+  it("repeats each minute through the configured duration, including across midnight", () => {
+    const store = createStore();
+    store.save({ id: "night", title: "休息", time: "23:59", days: [1], enabled: true, repeatEnabled: true, repeatMinutes: 2 });
+    expect(store.takeDue(new Date("2026-12-07T23:59:00"))).toHaveLength(1);
+    expect(store.takeDue(new Date("2026-12-07T23:59:30"))).toHaveLength(0);
+    expect(store.takeDue(new Date("2026-12-08T00:00:01"))).toHaveLength(1);
+    expect(store.takeDue(new Date("2026-12-08T00:01:01"))).toHaveLength(1);
+    expect(store.takeDue(new Date("2026-12-08T00:02:00"))).toHaveLength(0);
+  });
+
+  it("preserves an active repeat across sync and stops it when disabled", () => {
+    const store = createStore();
+    const reminder = { id: "repeat", title: "喝水", time: "18:00", days: [1], enabled: true, repeatEnabled: true, repeatMinutes: 5 };
+    store.save(reminder);
+    store.takeDue(new Date("2026-12-07T18:00:00"));
+    store.replace([reminder]);
+    expect(store.takeDue(new Date("2026-12-07T18:01:00"))).toHaveLength(1);
+    store.replace([{ ...reminder, enabled: false }]);
+    expect(store.takeDue(new Date("2026-12-07T18:02:00"))).toHaveLength(0);
+    store.replace([reminder]);
+    expect(store.takeDue(new Date("2026-12-07T18:03:00"))).toHaveLength(0);
+  });
+
+  it("keeps old reminders single-shot", () => {
+    const store = createStore();
+    store.save({ id: "old", title: "日报", time: "18:00", days: [1], enabled: true });
+    expect(store.takeDue(new Date("2026-12-07T18:00:00"))).toHaveLength(1);
+    expect(store.takeDue(new Date("2026-12-07T18:01:00"))).toHaveLength(0);
+  });
+
 });

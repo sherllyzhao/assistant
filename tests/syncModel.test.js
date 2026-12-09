@@ -84,6 +84,12 @@ describe("syncModel", () => {
     expect(merged.reminders).toEqual([]);
   });
 
+  it("preserves recurring notification settings in synced reminders", () => {
+    const reminder = { id: "repeat", title: "喝水", time: "09:00", days: [1], enabled: true, repeatEnabled: true, repeatMinutes: 10 };
+    expect(normalizeSyncData({ reminders: [reminder] }).reminders[0]).toMatchObject(reminder);
+    expect(normalizeSyncData({ reminders: [{ ...reminder, repeatMinutes: 100 }] }).reminders[0].repeatMinutes).toBe(5);
+  });
+
   it("produces stable checksums and envelopes", async () => {
     const left = { tasks: [{ id: "task-1", title: "A" }], settings: { soundEnabled: false } };
     const right = { settings: { soundEnabled: false }, tasks: [{ title: "A", id: "task-1" }] };

@@ -12,7 +12,7 @@ const weekDays = [
 ];
 
 function createEmptyDraft() {
-  return { title: "", time: "09:00", days: [0, 1, 2, 3, 4, 5, 6] };
+  return { title: "", time: "09:00", days: [0, 1, 2, 3, 4, 5, 6], repeatEnabled: false, repeatMinutes: 5 };
 }
 
 function formatDays(days = []) {
@@ -56,7 +56,7 @@ export function RemindersPanel({ error: runtimeError = "", onDelete, onSave, rem
 
   function editReminder(reminder) {
     setEditingId(reminder.id);
-    setDraft({ title: reminder.title || "", time: reminder.time || "09:00", days: Array.isArray(reminder.days) ? reminder.days : [0, 1, 2, 3, 4, 5, 6] });
+    setDraft({ title: reminder.title || "", time: reminder.time || "09:00", days: Array.isArray(reminder.days) ? reminder.days : [0, 1, 2, 3, 4, 5, 6], repeatEnabled: reminder.repeatEnabled === true, repeatMinutes: reminder.repeatMinutes || 5 });
   }
 
   function toggleDay(day) {
@@ -100,6 +100,15 @@ export function RemindersPanel({ error: runtimeError = "", onDelete, onSave, rem
             ))}
           </div>
         </fieldset>
+        <div className="reminder-repeat-settings">
+          <label className="reminder-repeat-toggle">
+            <input checked={draft.repeatEnabled} onChange={(event) => setDraft((current) => ({ ...current, repeatEnabled: event.target.checked }))} type="checkbox" />
+            持续提醒
+          </label>
+          {draft.repeatEnabled ? <label className="reminder-repeat-duration">
+            持续 <input aria-label="持续提醒分钟数" max="60" min="1" onChange={(event) => setDraft((current) => ({ ...current, repeatMinutes: event.target.value }))} required step="1" type="number" value={draft.repeatMinutes} /> 分钟（每分钟提醒一次）
+          </label> : null}
+        </div>
         <div className="reminder-editor-actions">
           {editingId ? <button className="secondary-button" onClick={resetDraft} type="button"><X size={16} />取消编辑</button> : null}
           <button className="primary-button" disabled={busy || !draft.title.trim() || !draft.time || draft.days.length === 0} type="submit">
@@ -120,7 +129,7 @@ export function RemindersPanel({ error: runtimeError = "", onDelete, onSave, rem
             <time className="reminder-time">{reminder.time}</time>
             <div className="reminder-row-copy">
               <strong>{reminder.title}</strong>
-              <span>{formatDays(reminder.days)}</span>
+              <span>{formatDays(reminder.days)}{reminder.repeatEnabled ? ` · 持续提醒 ${reminder.repeatMinutes || 5} 分钟` : ""}</span>
             </div>
             <button className="icon-button" disabled={busy} onClick={() => editReminder(reminder)} title="编辑提醒" type="button"><Pencil size={16} /></button>
             <button className="icon-button danger" disabled={busy} onClick={() => updateReminders(() => onDelete(reminder.id), () => {
