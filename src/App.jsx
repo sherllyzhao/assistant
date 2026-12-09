@@ -603,9 +603,7 @@ function App() {
     });
     dataSessionRef.current = session;
     retryCloudSync();
-    const timer = cloudSyncEnabled ? window.setInterval(retryCloudSync, 5000) : null;
     return () => {
-      window.clearInterval(timer);
       session.close();
       dataSessionRef.current = null;
     };
@@ -2734,7 +2732,7 @@ function App() {
     return (
       <main className="sync-status-banner" aria-live="polite">
         <span>{syncError || "正在读取数据…"}</span>
-        {syncError && <button type="button" onClick={retryCloudSync}>重试读取</button>}
+        {syncError && <button type="button" onClick={retryCloudSync}>刷新数据</button>}
       </main>
     );
   }
@@ -2842,7 +2840,7 @@ function App() {
             disabled={syncStatus.status === "syncing" || syncStatus.status === "conflict-resolving"}
           >
             <RefreshCw size={15} />
-            手动重试
+            刷新数据
           </button>
         </section>
       ) : null}
