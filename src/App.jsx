@@ -603,6 +603,7 @@ function App() {
       },
     });
     dataSessionRef.current = session;
+    retryCloudSync();
     return () => {
       session.close();
       dataSessionRef.current = null;
