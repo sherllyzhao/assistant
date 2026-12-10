@@ -572,6 +572,7 @@ function App() {
   function retryCloudSync() {
     const session = dataSessionRef.current;
     if (!session) return;
+    setSyncError("正在读取云端数据…");
     session.refresh().then(() => {
       if (dataSessionRef.current === session) setSyncError("");
     }).catch((error) => {
@@ -589,7 +590,7 @@ function App() {
   useEffect(() => {
     displayData(initialData);
     setIsLoaded(false);
-    setSyncError("");
+    setSyncError(cloudSyncEnabled && account ? "已登录，点击“刷新数据”读取云端数据" : "");
     if (cloudSyncEnabled && !account) return;
     const scope = account?.id || "guest";
     const session = createDataSession({
@@ -602,7 +603,6 @@ function App() {
       },
     });
     dataSessionRef.current = session;
-    retryCloudSync();
     return () => {
       session.close();
       dataSessionRef.current = null;

@@ -336,8 +336,13 @@ async function parseCloudResponse(response, fallbackMessage) {
 
   try {
     body = await response.json();
-  } catch {
-    body = null;
+  } catch (error) {
+    if (response.ok) {
+      if (error.name === "SyntaxError") {
+        throw new Error(`${fallbackMessage}：服务器返回的 JSON 为空或格式不完整`, { cause: error });
+      }
+      throw new Error(`${fallbackMessage}：响应体读取中断，请重试`, { cause: error });
+    }
   }
 
   if (!response.ok) {
@@ -357,12 +362,20 @@ async function parseCloudResponse(response, fallbackMessage) {
 }
 
 async function requestCloud(path, options = {}) {
-  const response = await fetch(`${cloudApiBaseUrl}${path}`, {
-    ...options,
-    headers: getCloudHeaders(options.headers, options.authToken),
-  });
+  const fallbackMessage = options.fallbackMessage || "云端请求失败";
 
-  return parseCloudResponse(response, options.fallbackMessage || "云端请求失败");
+  try {
+    const response = await fetch(`${cloudApiBaseUrl}${path}`, {
+      ...options,
+      headers: getCloudHeaders(options.headers, options.authToken),
+    });
+    return await parseCloudResponse(response, fallbackMessage);
+  } catch (error) {
+    if (!error.status && options.signal?.reason?.name === "TimeoutError") {
+      throw new Error(`${fallbackMessage}：等待完整响应超时，请重试`, { cause: error });
+    }
+    throw error;
+  }
 }
 
 export async function uploadCloudAttachment(file, filename = "attachment") {

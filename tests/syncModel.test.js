@@ -227,6 +227,29 @@ describe("account data sync", () => {
     expect(fetchMock.mock.calls.every(([, options]) => !options.method)).toBe(true);
   });
 
+  it("reports an interrupted response body without discarding the session", async () => {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => { throw new TypeError("connection lost"); } });
+    await expect(session.refresh()).rejects.toThrow("响应体读取中断");
+    expect(api.getStoredAuth().token).toBe("test");
+    expect(display).not.toHaveBeenCalled();
+  });
+
+  it("reports a response body timeout separately from malformed JSON", async () => {
+    fetchMock.mockImplementationOnce(async (_url, options) => {
+      Object.defineProperty(options.signal, "reason", { value: new DOMException("timeout", "TimeoutError") });
+      return { ok: true, json: async () => { throw new DOMException("aborted", "AbortError"); } };
+    });
+    await expect(session.refresh()).rejects.toThrow("等待完整响应超时");
+    expect(api.getStoredAuth().token).toBe("test");
+    expect(display).not.toHaveBeenCalled();
+  });
+
+  it("keeps a 401 authentication error even when its body is unreadable", async () => {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 401, json: async () => { throw new TypeError("connection lost"); } });
+    await expect(session.refresh()).rejects.toMatchObject({ status: 401, code: "AUTH_REQUIRED" });
+    expect(api.getStoredAuth()).toBeNull();
+  });
+
   it("keeps an edit pending after a malformed write acknowledgement and retries it once", async () => {
     const edited = normalizeSyncData({ tasks: [{ id: "existing" }, { id: "added" }] });
     fetchMock.mockResolvedValueOnce(json(snapshot(7))).mockResolvedValueOnce(json({ ok: true }))

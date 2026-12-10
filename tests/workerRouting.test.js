@@ -148,6 +148,49 @@ describe("Cloudflare Worker routing", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ revision: 0 });
     expect(env.__userDataStub.read).toHaveBeenCalledOnce();
+    expect(response.headers.get("Server-Timing")).toMatch(/auth;dur=\d+, snapshot;dur=\d+, json;dur=\d+/);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
+  it.each([
+    ["nonzero revision", { revision: 1, data: {} }],
+    ["revision zero with a task", { revision: 0, data: { tasks: [{ id: "task" }] } }],
+    ["revision zero with a reminder", { revision: 0, data: { reminders: [{ id: "reminder" }] } }],
+    ["revision zero with a tombstone", { revision: 0, data: { tombstones: [{ entityId: "deleted" }] } }],
+  ])("does not read legacy KV for %s", async (_description, current) => {
+    const env = createWorkerEnv({ readUserData: async () => current });
+    env.SHERLLY_DATA = { get: vi.fn(() => { throw new Error("unexpected KV read"); }) };
+    const response = await worker.fetch(new Request("https://worker.example/api/data", {
+      headers: { Authorization: "Bearer valid-session-token" },
+    }), env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(current);
+    expect(env.SHERLLY_DATA.get).not.toHaveBeenCalled();
+  });
+
+  it("recovers legacy data for an untouched empty snapshot", async () => {
+    const current = await defaultUserDataReader();
+    const env = createWorkerEnv({ readUserData: async () => current });
+    env.SHERLLY_DATA = { get: vi.fn(async () => JSON.stringify({ tasks: [{ id: "legacy" }] })) };
+    env.__userDataStub.migrateLegacy = vi.fn(async (data) => ({ ...current, data }));
+    const response = await worker.fetch(new Request("https://worker.example/api/data", {
+      headers: { Authorization: "Bearer valid-session-token" },
+    }), env);
+    expect(response.status).toBe(200);
+    expect((await response.json()).data.tasks).toEqual([{ id: "legacy" }]);
+    expect(env.SHERLLY_DATA.get).toHaveBeenCalledWith("appData:user-1");
+    expect(env.__userDataStub.migrateLegacy).toHaveBeenCalledOnce();
+  });
+
+  it("initializes an absent snapshot from legacy KV", async () => {
+    const env = createWorkerEnv({ readUserData: async () => null });
+    env.SHERLLY_DATA = { get: vi.fn(async () => JSON.stringify({ tasks: [{ id: "legacy" }] })) };
+    env.__userDataStub.initializeLegacy = vi.fn(async (data) => ({ revision: 0, data }));
+    const response = await worker.fetch(new Request("https://worker.example/api/data", {
+      headers: { Authorization: "Bearer valid-session-token" },
+    }), env);
+    expect((await response.json()).data.tasks).toEqual([{ id: "legacy" }]);
+    expect(env.__userDataStub.initializeLegacy).toHaveBeenCalledOnce();
   });
 
   it("logs the underlying error while returning a safe 500 response", async () => {

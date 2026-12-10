@@ -1,4 +1,4 @@
-import { normalizeSyncData } from "../src/lib/syncModel.js";
+import { DEFAULT_SYNC_DATA, normalizeSyncData } from "../src/lib/syncModel.js";
 
 export { SherllyUserData } from "./userDataStore.js";
 
@@ -812,21 +812,24 @@ function parseLegacyData(stored) {
 async function loadData(env, userId) {
   const store = getUserDataStoreStub(env, userId);
   const current = await store.read();
-  const stored = await env.SHERLLY_DATA?.get?.(getStorageKey(userId));
-  const legacyData = parseLegacyData(stored);
 
-  if (current) {
-    // A previous deployment could create an empty Durable Object before the KV
-    // migration ran. Recover meaningful legacy data only from that untouched
-    // revision-0 state; never overwrite later user changes.
-    if (current.revision === 0 && !hasMeaningfulData(current.data) && hasMeaningfulData(legacyData)) {
-      return store.migrateLegacy(legacyData);
-    }
-
+  // Only an untouched, empty snapshot may still need recovery from legacy KV.
+  if (current && (current.revision !== 0 || hasSnapshotRecords(current.data))) {
     return current;
   }
 
-  return store.initializeLegacy(legacyData);
+  const stored = await env.SHERLLY_DATA?.get?.(getStorageKey(userId));
+  const legacyData = parseLegacyData(stored);
+
+  if (!current) {
+    return store.initializeLegacy(legacyData);
+  }
+
+  return hasSnapshotRecords(legacyData) ? store.migrateLegacy(legacyData) : current;
+}
+
+function hasSnapshotRecords(data) {
+  return Object.keys(DEFAULT_SYNC_DATA).some((key) => Array.isArray(data?.[key]) && data[key].length > 0);
 }
 
 async function saveData(env, userId, payload) {
@@ -1443,7 +1446,9 @@ async function handleRequest(request, env) {
     return jsonResponse(request, env, await logoutAccount(env, request));
   }
 
+  const authStartedAt = Date.now();
   const auth = await getAuthenticatedSession(request, env);
+  const authDuration = Date.now() - authStartedAt;
   const userId = normalizeUserId(auth.user.id);
 
   if (url.pathname === "/api/integrations/google/start" && request.method === "GET") {
@@ -1483,7 +1488,17 @@ async function handleRequest(request, env) {
   }
 
   if (request.method === "GET") {
-    return jsonResponse(request, env, await loadData(env, userId));
+    const readStartedAt = Date.now();
+    const snapshot = await loadData(env, userId);
+    const serializationStartedAt = Date.now();
+    const response = jsonResponse(request, env, snapshot);
+    response.headers.set("Server-Timing", [
+      `auth;dur=${authDuration}`,
+      `snapshot;dur=${serializationStartedAt - readStartedAt}`,
+      `json;dur=${Date.now() - serializationStartedAt}`,
+    ].join(", "));
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
   }
 
   if (request.method === "PUT") {
