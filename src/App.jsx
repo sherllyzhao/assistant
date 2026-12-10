@@ -116,6 +116,7 @@ import { decryptVaultPayload, encryptVaultPayload, hasVaultCryptoSupport } from 
 import {
   initialData,
   changePassword,
+  changeUsername,
   isSameData,
   launchAction,
   loadAppData,
@@ -455,6 +456,9 @@ function App() {
   const [passwordDraft, setPasswordDraft] = useState({ currentPassword: "", nextPassword: "", confirmPassword: "" });
   const [passwordStatus, setPasswordStatus] = useState({ type: "", message: "" });
   const [isPasswordSaving, setIsPasswordSaving] = useState(false);
+  const [usernameDraft, setUsernameDraft] = useState(() => ({ currentPassword: "", nextUsername: account?.username || "" }));
+  const [usernameStatus, setUsernameStatus] = useState({ type: "", message: "" });
+  const [isUsernameSaving, setIsUsernameSaving] = useState(false);
   const [draft, setDraft] = useState(emptyTaskDraft);
   const [editingId, setEditingId] = useState("");
   const [vaultDraft, setVaultDraft] = useState(createEmptyVaultDraft);
@@ -2641,6 +2645,7 @@ function App() {
 
       setAccount(auth.user);
       setAuthDraft({ username: authDraft.username, password: "", displayName: authDraft.displayName });
+      setUsernameDraft({ currentPassword: "", nextUsername: auth.user?.username || "" });
       resetTurnstileToken();
       displayData(initialData);
       setIsLoaded(false);
@@ -2664,6 +2669,7 @@ function App() {
 
     setAccount(null);
     displayData(initialData);
+    setUsernameDraft({ currentPassword: "", nextUsername: "" });
     setPasswordDraft({ currentPassword: "", nextPassword: "", confirmPassword: "" });
     setPasswordStatus({ type: "", message: "" });
     setIsLoaded(true);
@@ -2672,6 +2678,58 @@ function App() {
   function updatePasswordDraft(field, value) {
     setPasswordDraft((current) => ({ ...current, [field]: value }));
     setPasswordStatus({ type: "", message: "" });
+  }
+
+  function updateUsernameDraft(field, value) {
+    setUsernameDraft((current) => ({ ...current, [field]: value }));
+    setUsernameStatus({ type: "", message: "" });
+  }
+
+  async function submitUsernameChange(event) {
+    event.preventDefault();
+    setUsernameStatus({ type: "", message: "" });
+
+    const nextUsername = usernameDraft.nextUsername.trim().toLowerCase();
+    if (!/^[\w.@-]{3,80}$/.test(nextUsername)) {
+      setUsernameStatus({ type: "error", message: "用户名需为 3-80 位，只能包含字母、数字、下划线、点、@ 或连字符" });
+      return;
+    }
+
+    if (nextUsername === String(account?.username || "").toLowerCase()) {
+      setUsernameStatus({ type: "error", message: "新用户名不能与当前用户名相同" });
+      return;
+    }
+
+    if (!usernameDraft.currentPassword) {
+      setUsernameStatus({ type: "error", message: "请输入当前密码以确认修改" });
+      return;
+    }
+
+    setIsUsernameSaving(true);
+
+    try {
+      const result = await changeUsername({
+        currentPassword: usernameDraft.currentPassword,
+        nextUsername,
+      });
+      if (result?.user) {
+        setAccount(result.user);
+      }
+      setUsernameDraft({ currentPassword: "", nextUsername: result?.user?.username || nextUsername });
+      setUsernameStatus({ type: "success", message: "用户名已更新" });
+    } catch (error) {
+      console.error(error);
+
+      if (isAuthRequiredError(error)) {
+        setAccount(null);
+        setAuthError(error.message || "请重新登录 Sherlly 账号");
+        return;
+      }
+
+      setUsernameStatus({ type: "error", message: error.message || "修改用户名失败，请稍后重试" });
+    } finally {
+      setIsUsernameSaving(false);
+    }
   }
 
   async function submitPasswordChange(event) {
@@ -3034,6 +3092,9 @@ function App() {
           ) : activeView === "profile" ? (
               <ProfilePanel
               account={account}
+              usernameDraft={usernameDraft}
+              usernameStatus={usernameStatus}
+              isUsernameSaving={isUsernameSaving}
               draft={passwordDraft}
               importPreview={importPreview}
               diagnostics={diagnostics}
@@ -3043,7 +3104,9 @@ function App() {
               onImportDataFile={handleDataImport}
               onRunDiagnostics={handleRunDiagnostics}
               onSubmit={submitPasswordChange}
+              onSubmitUsername={submitUsernameChange}
               onUpdate={updatePasswordDraft}
+              onUpdateUsername={updateUsernameDraft}
               portabilityStatus={portabilityStatus}
               status={passwordStatus}
               syncStatus={syncStatus}
@@ -3707,6 +3770,7 @@ function ProfilePanel({
   account,
   diagnostics,
   draft,
+  isUsernameSaving,
   importPreview,
   isSubmitting,
   onApplyImport,
@@ -3714,10 +3778,14 @@ function ProfilePanel({
   onImportDataFile,
   onRunDiagnostics,
   onSubmit,
+  onSubmitUsername,
   onUpdate,
+  onUpdateUsername,
   portabilityStatus,
   status,
   syncStatus,
+  usernameDraft,
+  usernameStatus,
 }) {
   return (
     <div className="profile-panel">
@@ -3746,6 +3814,41 @@ function ProfilePanel({
               <dd>{account?.id || "-"}</dd>
             </div>
           </dl>
+        </section>
+
+        <section className="profile-card">
+          <strong>修改用户名</strong>
+          <form className="password-form" onSubmit={onSubmitUsername}>
+            <label>
+              新用户名
+              <input
+                autoComplete="username"
+                value={usernameDraft.nextUsername}
+                onChange={(event) => onUpdateUsername("nextUsername", event.target.value)}
+                placeholder="3-80 位"
+              />
+            </label>
+            <label>
+              当前密码
+              <input
+                autoComplete="current-password"
+                type="password"
+                value={usernameDraft.currentPassword}
+                onChange={(event) => onUpdateUsername("currentPassword", event.target.value)}
+              />
+            </label>
+
+            {usernameStatus?.message ? (
+              <p className={`profile-message ${usernameStatus.type === "success" ? "is-success" : "is-error"}`} role="alert">
+                {usernameStatus.message}
+              </p>
+            ) : null}
+
+            <button className="primary-button" type="submit" disabled={isUsernameSaving}>
+              <Save size={18} />
+              {isUsernameSaving ? "保存中" : "保存用户名"}
+            </button>
+          </form>
         </section>
 
         <section className="profile-card">

@@ -1001,6 +1001,10 @@ export class SherllyAuthStore {
         return jsonInternalResponse(await this.changeAccountPassword(request, body));
       }
 
+      if (url.pathname === "/username" && request.method === "PUT") {
+        return jsonInternalResponse(await this.changeAccountUsername(request, body));
+      }
+
       if (url.pathname === "/logout" && request.method === "POST") {
         return jsonInternalResponse(await this.logoutAccount(request));
       }
@@ -1152,6 +1156,64 @@ export class SherllyAuthStore {
       ok: true,
       signedOutSessions: await this.deleteUserSessionsExcept(user.id, auth.session.tokenHash),
     };
+  }
+
+  async changeAccountUsername(request, body) {
+    const auth = await this.getAuthenticatedSession(request);
+    const currentPassword = String(body?.currentPassword || "");
+    const nextUsername = normalizeUsername(body?.nextUsername);
+
+    if (!/^[\w.@-]{3,80}$/.test(nextUsername)) {
+      throw createHttpError(400, "用户名需为 3-80 位，只能包含字母、数字、下划线、点、@ 或连字符");
+    }
+
+    if (!(await verifyPassword(currentPassword, auth.user.password))) {
+      throw createHttpError(401, "当前密码不正确");
+    }
+
+    if (nextUsername === auth.user.username) {
+      throw createHttpError(400, "新用户名不能和当前用户名相同");
+    }
+
+    if (await this.getUser(nextUsername)) {
+      throw createHttpError(409, "这个用户名已经被占用");
+    }
+
+    const now = new Date().toISOString();
+    const user = { ...auth.user, username: nextUsername, updatedAt: now };
+
+    await this.saveUser(user);
+    await this.state.storage.delete(getUserKey(auth.user.username));
+    await this.deleteLegacyKey(getUserKey(auth.user.username));
+    await this.updateUserSessionsUsername(user.id, nextUsername);
+
+    return { ok: true, user: publicUser(user) };
+  }
+
+  async updateUserSessionsUsername(userId, username) {
+    const sessions = await this.state.storage.list({ prefix: "sessions:" });
+
+    for (const [key, session] of sessions) {
+      if (session?.userId === userId && session.username !== username) {
+        await this.state.storage.put(key, { ...session, username });
+      }
+    }
+
+    if (!this.env.SHERLLY_DATA?.list || !this.env.SHERLLY_DATA?.put) {
+      return;
+    }
+
+    let cursor = undefined;
+    do {
+      const listed = await this.env.SHERLLY_DATA.list({ prefix: "sessions:", cursor });
+      for (const key of listed.keys || []) {
+        const session = await this.readLegacyJson(key.name);
+        if (session?.userId === userId && session.username !== username) {
+          await this.env.SHERLLY_DATA.put(key.name, JSON.stringify({ ...session, username }));
+        }
+      }
+      cursor = listed.list_complete ? undefined : listed.cursor;
+    } while (cursor);
   }
 
   async logoutAccount(request) {
@@ -1357,6 +1419,16 @@ async function changeAccountPassword(env, request, body) {
   });
 }
 
+async function changeAccountUsername(env, request, body) {
+  return requestAuthStore(env, "/username", {
+    method: "PUT",
+    headers: {
+      Authorization: request.headers.get("Authorization") || "",
+    },
+    body,
+  });
+}
+
 async function logoutAccount(env, request) {
   return requestAuthStore(env, "/logout", {
     method: "POST",
@@ -1440,6 +1512,10 @@ async function handleRequest(request, env) {
 
   if (url.pathname === "/api/auth/password" && request.method === "PUT") {
     return jsonResponse(request, env, await changeAccountPassword(env, request, await request.json()));
+  }
+
+  if (url.pathname === "/api/auth/username" && request.method === "PUT") {
+    return jsonResponse(request, env, await changeAccountUsername(env, request, await request.json()));
   }
 
   if (url.pathname === "/api/auth/logout" && request.method === "POST") {

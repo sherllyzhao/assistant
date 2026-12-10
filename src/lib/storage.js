@@ -588,6 +588,27 @@ export async function changePassword(payload) {
   });
 }
 
+export async function changeUsername(payload) {
+  const result = await requestCloud("/api/auth/username", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      currentPassword: payload?.currentPassword,
+      nextUsername: payload?.nextUsername,
+    }),
+    fallbackMessage: "修改用户名失败",
+  });
+
+  if (result?.user) {
+    const auth = getStoredAuth();
+    if (auth) {
+      saveStoredAuth({ ...auth, user: result.user });
+    }
+  }
+
+  return result;
+}
+
 export async function logoutAccount() {
   try {
     if (cloudApiBaseUrl && getStoredAuth()) {
