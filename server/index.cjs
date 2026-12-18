@@ -455,10 +455,17 @@ async function registerAccount(body) {
 }
 
 async function loginAccount(body) {
-  const username = normalizeUsername(body?.username);
+  const input = normalizeUsername(body?.username);
   const password = String(body?.password || "");
   const users = await getUsersCollection();
-  const user = await users.findOne({ username });
+
+  // 支持用 username 或 displayName 登录
+  const user = await users.findOne({
+    $or: [
+      { username: input },
+      { displayName: { $regex: `^${escapeRegex(input)}$`, $options: 'i' } }
+    ]
+  });
 
   if (!user || !verifyPassword(password, user.password)) {
     throw createHttpError(401, "账号或密码不正确");
@@ -466,6 +473,10 @@ async function loginAccount(body) {
 
   await users.updateOne({ id: user.id }, { $set: { lastLoginAt: new Date() } });
   return createAuthResponse(user);
+}
+
+function escapeRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 async function changeAccountPassword(user, session, body) {

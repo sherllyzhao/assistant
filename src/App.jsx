@@ -4787,7 +4787,7 @@ function AuthScreen({
               autoFocus
               value={draft.username}
               onChange={(event) => onUpdate("username", event.target.value)}
-              placeholder="例如 sherlly"
+              placeholder="用户名或昵称"
             />
           </label>
 
