@@ -23,5 +23,10 @@
   },
   "devDependencies": {
     "expo-doctor": "1.20.1"
+  },
+  "pnpm": {
+    "overrides": {
+      "minimatch": "11.0.20"
+    }
   }
 }
