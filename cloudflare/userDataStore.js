@@ -178,6 +178,7 @@ export class SherllyUserData extends DurableObject {
       "habits",
       "vaultCandidates",
       "reminders",
+      "notes",
       "tombstones",
     ].some((collection) => existingData[collection].length > 0);
 
@@ -217,10 +218,15 @@ export class SherllyUserData extends DurableObject {
     }
 
     const current = this.readCurrent();
-    const payloadData = schemaVersion < 4
-      && !Object.prototype.hasOwnProperty.call(payload.data, "reminders")
-      ? { ...payload.data, reminders: current?.data?.reminders || [] }
-      : payload.data;
+    const payloadData = {
+      ...payload.data,
+      ...(schemaVersion < 4 && !Object.prototype.hasOwnProperty.call(payload.data, "reminders")
+        ? { reminders: current?.data?.reminders || [] }
+        : {}),
+      ...(schemaVersion < 5 && !Object.prototype.hasOwnProperty.call(payload.data, "notes")
+        ? { notes: current?.data?.notes || [] }
+        : {}),
+    };
 
     if (!isSyncSnapshot(payloadData, schemaVersion)) {
       return { ok: false, status: 422, code: "INVALID_SNAPSHOT", message: "同步数据不完整" };

@@ -309,7 +309,7 @@ describe("Durable Object snapshot reads", () => {
   });
 });
 
-describe("Durable Object reminder compatibility", () => {
+describe("Durable Object collection compatibility", () => {
   it("preserves reminders when a schema v3 client saves a snapshot without the field", async () => {
     const current = await createSyncEnvelope({
       reminders: [{
@@ -352,5 +352,20 @@ describe("Durable Object reminder compatibility", () => {
       },
     });
     expect(store.saveCurrent).toHaveBeenCalledWith(result.envelope);
+  });
+
+  it("preserves notes when a schema v4 client saves a snapshot without the field", async () => {
+    const current = await createSyncEnvelope({
+      notes: [{ id: "note-1", title: "接口记录", content: "<p>示例</p>", attachments: [], updatedAt: "2026-12-07T03:00:00.000Z" }],
+    }, { revision: 9, deviceId: "new-client" });
+    const store = { readCurrent: vi.fn(() => current), saveBackup: vi.fn(), saveCurrent: vi.fn() };
+    const result = await SherllyUserData.prototype.write.call(store, {
+      schemaVersion: 4,
+      baseRevision: 9,
+      deviceId: "old-client",
+      data: { ...Object.fromEntries(Object.entries(current.data).filter(([key]) => key !== "notes")), tasks: [{ id: "task-new" }] },
+    });
+
+    expect(result).toMatchObject({ ok: true, envelope: { revision: 10, data: { notes: current.data.notes } } });
   });
 });

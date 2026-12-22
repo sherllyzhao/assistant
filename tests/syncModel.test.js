@@ -14,13 +14,14 @@ import { createDataSession } from "../src/lib/dataSession.js";
 import { createDataExport, validateDataImport } from "../src/lib/dataPortability.js";
 
 describe("syncModel", () => {
-  it("normalizes all V4 collections", () => {
+  it("normalizes all V5 collections", () => {
     const data = normalizeSyncData({ tasks: [{ id: "task-1" }] });
 
     expect(data.tasks).toHaveLength(1);
     expect(data.tools).toEqual([]);
     expect(data.habits).toEqual([]);
     expect(data.vaultCandidates).toEqual([]);
+    expect(data.notes).toEqual([]);
     expect(data.tombstones).toEqual([]);
   });
 
@@ -98,6 +99,18 @@ describe("syncModel", () => {
     expect(normalizeSyncData({ reminders: [{ ...reminder, repeatEnabled: false, repeatMinutes: 100 }] }).reminders[0]).toMatchObject({ repeatEnabled: true, repeatMinutes: 5 });
   });
 
+  it("merges notes as synced entities and honors note tombstones", () => {
+    const merged = mergeSyncData(
+      { notes: [{ id: "note-1", title: "云端", content: "内容", updatedAt: "2026-12-01T01:00:00.000Z" }] },
+      { notes: [{ id: "note-1", title: "本地", content: "更新", updatedAt: "2026-12-01T02:00:00.000Z" }] },
+    );
+    expect(merged.notes[0].title).toBe("本地");
+    expect(mergeSyncData(merged, {
+      notes: [],
+      tombstones: [createTombstone("notes", "note-1", "device-a", new Date("2026-12-01T03:00:00.000Z"))],
+    }).notes).toEqual([]);
+  });
+
   it("produces stable checksums and envelopes", async () => {
     const left = { tasks: [{ id: "task-1", title: "A" }], settings: { soundEnabled: false } };
     const right = { settings: { soundEnabled: false }, tasks: [{ title: "A", id: "task-1" }] };
@@ -106,7 +119,7 @@ describe("syncModel", () => {
 
     const envelope = await createSyncEnvelope(left, { revision: 4, deviceId: "device-a" });
     expect(envelope.revision).toBe(4);
-    expect(envelope.schemaVersion).toBe(4);
+    expect(envelope.schemaVersion).toBe(5);
     expect(envelope.checksum).toMatch(/^sha256:/);
   });
 
@@ -336,14 +349,14 @@ describe("account data sync", () => {
     expect(() => parseSyncSnapshot(snapshot(7, { ...records, tasks: [{}] }))).toThrow();
   });
 
-  it("accepts V3 snapshots without reminders but requires them in V4", () => {
-    const { reminders, ...v3Data } = records;
+  it("accepts older snapshots without notes and requires notes in V5", () => {
+    const { notes, ...v4Data } = records;
 
-    expect(parseSyncSnapshot(snapshot(7, v3Data)).data.reminders).toEqual([]);
+    expect(parseSyncSnapshot({ schemaVersion: 4, revision: 7, data: v4Data }).data.notes).toEqual([]);
     expect(() => parseSyncSnapshot({
-      schemaVersion: 4,
+      schemaVersion: 5,
       revision: 7,
-      data: v3Data,
+      data: v4Data,
     })).toThrow();
   });
 });

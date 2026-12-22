@@ -1,4 +1,4 @@
-export const SYNC_SCHEMA_VERSION = 4;
+export const SYNC_SCHEMA_VERSION = 5;
 export const MAX_SYNC_LOGS = 20;
 export const EMBEDDED_IMAGE_LIMITS = Object.freeze({
   perAttachmentBytes: 2 * 1024 * 1024,
@@ -15,6 +15,7 @@ export const DEFAULT_SYNC_DATA = Object.freeze({
   habits: [],
   vaultCandidates: [],
   reminders: [],
+  notes: [],
   tombstones: [],
   settings: {
     soundEnabled: true,
@@ -32,6 +33,7 @@ const entityCollections = [
   "habits",
   "vaultCandidates",
   "reminders",
+  "notes",
 ];
 
 function normalizeTimestamp(value) {
@@ -237,11 +239,13 @@ export async function createSyncEnvelope(data, metadata = {}) {
 // Cloud payloads must be complete snapshots before permissive legacy normalization.
 export function isSyncSnapshot(data, schemaVersion) {
   if (!data?.settings || typeof data.settings !== "object" || Array.isArray(data.settings)) return false;
-  const required = schemaVersion >= 4
+  const required = schemaVersion >= 5
     ? [...entityCollections, "tombstones"]
-    : schemaVersion >= 3
-      ? [...entityCollections.filter((key) => key !== "reminders"), "tombstones"]
-      : ["tasks", "candidates", "logs", "vaultItems"];
+    : schemaVersion >= 4
+      ? [...entityCollections.filter((key) => key !== "notes"), "tombstones"]
+      : schemaVersion >= 3
+        ? [...entityCollections.filter((key) => key !== "reminders" && key !== "notes"), "tombstones"]
+        : ["tasks", "candidates", "logs", "vaultItems"];
   if (!required.every((key) => Array.isArray(data[key]))) return false;
   if ("tombstones" in data && (!Array.isArray(data.tombstones) ||
       !data.tombstones.every((item) => item?.entityType && item.entityId && item.deletedAt))) return false;

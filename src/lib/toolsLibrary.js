@@ -135,23 +135,3 @@ export async function openToolsLibrary(section = "readme") {
     path: link.path,
   };
 }
-
-/**
- * 获取快速访问命令
- */
-export function getToolsLibraryCommands() {
-  return [
-    {
-      command: "npm run tools:list",
-      description: "列出所有工具",
-    },
-    {
-      command: "npm run tools:search <keyword>",
-      description: "搜索工具",
-    },
-    {
-      command: "npm run tools:info <tool-id>",
-      description: "查看工具详情",
-    },
-  ];
-}

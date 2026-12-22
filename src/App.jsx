@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Bell,
+  BookOpen,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
@@ -178,6 +179,7 @@ const viewOptions = [
   { value: "memory", label: "长期记忆", icon: Wand2 },
   { value: "vault", label: "安全速记", icon: ShieldCheck },
   { value: "report", label: "工作日报", icon: FileText },
+  { value: "notebook", label: "笔记本", icon: BookOpen },
   { value: "tools", label: "工具库", icon: ListChecks },
   { value: "connections", label: "外部连接", icon: ExternalLink },
   { value: "split", label: "任务与速记分屏", icon: Columns2 },
@@ -481,6 +483,7 @@ function App() {
   const [logRange, setLogRange] = useState("today");
   const [reminderAlerts, setReminderAlerts] = useState([]);
   const [attachmentPreview, setAttachmentPreview] = useState(null);
+  const [selectedNoteId, setSelectedNoteId] = useState("");
   const [detailTaskId, setDetailTaskId] = useState("");
   const [isLoaded, setIsLoaded] = useState(false);
   const [isDraggingText, setIsDraggingText] = useState(false);
@@ -3052,7 +3055,7 @@ function App() {
 
       <div
         id="workspace-layout"
-        className={`workspace-grid ${["profile", "vault", "memory", "connections", "tools", "reminders"].includes(activeView) ? "profile-grid" : ""} ${activeView === "tasks" ? "tasks-dual-column" : ""} ${isSplitView ? "split-workspace" : ""} ${isViewTransitioning ? "is-transitioning" : ""}`}
+        className={`workspace-grid ${["profile", "vault", "memory", "connections", "tools", "reminders", "notebook"].includes(activeView) ? "profile-grid" : ""} ${activeView === "tasks" ? "tasks-dual-column" : ""} ${isSplitView ? "split-workspace" : ""} ${isViewTransitioning ? "is-transitioning" : ""}`}
         style={isSplitView ? {
           "--split-left": `calc(${splitRatio * 100}% - 8px)`,
           "--split-right": `calc(${(1 - splitRatio) * 100}% - 8px)`,
@@ -3217,6 +3220,40 @@ function App() {
               onHabitsChange={(habits) => setData((current) => ({ ...current, habits }))}
               onViewTask={(task) => setDetailTaskId(task.id)}
             />
+          ) : activeView === "notebook" ? (
+            <NotebookPanel
+              notes={data.notes}
+              selectedNoteId={selectedNoteId}
+              onSelectNote={setSelectedNoteId}
+              onCreateNote={() => {
+                const now = new Date().toISOString();
+                const note = { id: createId("note"), title: "", content: "", attachments: [], createdAt: now, updatedAt: now };
+                setData((current) => ({ ...current, notes: [note, ...current.notes] }));
+                setSelectedNoteId(note.id);
+              }}
+              onSaveNote={(note) => setData((current) => ({
+                ...current,
+                notes: current.notes.map((item) => item.id === note.id ? note : item),
+              }))}
+              onDeleteNote={(noteId) => {
+                setData((current) => ({
+                  ...current,
+                  notes: current.notes.filter((item) => item.id !== noteId),
+                  tombstones: [...current.tombstones, createTombstone("notes", noteId, getSyncDeviceId())],
+                }));
+                setSelectedNoteId("");
+              }}
+              onAddAttachments={async () => {
+                const result = await selectAttachments();
+                if (!result?.ok) {
+                  notifyWithFallback({ title: "无法选择附件", body: result?.message || "请在 Electron 桌面端选择附件。", sound: false, flash: false });
+                  return [];
+                }
+                return (result.filePaths || []).map((filePath) => createAttachment(filePath));
+              }}
+              onPreviewAttachment={previewAttachment}
+              onOpenAttachment={openTaskAttachment}
+            />
           ) : activeView === "tools" ? (
             <ToolsLibraryPanel
               tools={data.tools}
@@ -3283,7 +3320,7 @@ function App() {
           </section>
         ) : null}
 
-        {["profile", "vault", "memory", "connections", "tools", "split", "reminders"].includes(activeView) ? null : (
+        {["profile", "vault", "memory", "connections", "tools", "split", "reminders", "notebook"].includes(activeView) ? null : (
         <aside className="side-rail" aria-label="录入与候选任务">
           <section className="panel">
             <div className="panel-heading">
@@ -4393,6 +4430,132 @@ function VaultItemCard({ item, onCopyValue, onDeleteItem, onEditItem, onLockItem
         </button>
       </div>
     </article>
+  );
+}
+
+function sanitizeNoteHtml(value) {
+  const parser = new DOMParser();
+  const document = parser.parseFromString(String(value || ""), "text/html");
+  const allowed = new Set(["P", "BR", "STRONG", "B", "EM", "I", "U", "UL", "OL", "LI", "BLOCKQUOTE", "PRE", "CODE", "H2", "H3"]);
+  document.body.querySelectorAll("script,style,iframe,object,embed,svg,math").forEach((element) => element.remove());
+  [...document.body.querySelectorAll("*")].reverse().forEach((element) => {
+    if (!allowed.has(element.tagName)) {
+      element.replaceWith(...element.childNodes);
+      return;
+    }
+    [...element.attributes].forEach((attribute) => element.removeAttribute(attribute.name));
+  });
+  return document.body.innerHTML;
+}
+
+function NotebookPanel({ notes, selectedNoteId, onSelectNote, onCreateNote, onSaveNote, onDeleteNote, onAddAttachments, onPreviewAttachment, onOpenAttachment }) {
+  const selectedNote = notes.find((note) => note.id === selectedNoteId) || null;
+  const [title, setTitle] = useState("");
+  const [content, setContent] = useState("");
+  const [attachments, setAttachments] = useState([]);
+  const [status, setStatus] = useState("");
+  const [isDirty, setIsDirty] = useState(false);
+  const editorRef = useRef(null);
+
+  useEffect(() => {
+    setTitle(selectedNote?.title || "");
+    setContent(selectedNote?.content || "");
+    setAttachments(normalizeAttachments(selectedNote?.attachments));
+    setStatus("");
+    setIsDirty(false);
+    if (editorRef.current) editorRef.current.innerHTML = sanitizeNoteHtml(selectedNote?.content || "");
+  }, [selectedNote?.id, selectedNote?.updatedAt]);
+
+  function saveNote() {
+    if (!selectedNote || !isDirty) return;
+    onSaveNote({
+      ...selectedNote,
+      title: title.trim() || "未命名笔记",
+      content: sanitizeNoteHtml(content),
+      attachments,
+      updatedAt: new Date().toISOString(),
+    });
+    setStatus("已保存");
+    setIsDirty(false);
+  }
+
+  useEffect(() => {
+    if (!selectedNote || !isDirty) return undefined;
+    const timer = window.setTimeout(() => saveNote(), 700);
+    return () => window.clearTimeout(timer);
+  }, [attachments, content, isDirty, selectedNote, title]);
+
+  function format(command) {
+    editorRef.current?.focus();
+    document.execCommand(command, false);
+    setContent(editorRef.current?.innerHTML || "");
+  }
+
+  async function addAttachments() {
+    const next = await onAddAttachments();
+    if (next.length) {
+      setAttachments((current) => normalizeAttachments([...current, ...next]));
+      setIsDirty(true);
+    }
+  }
+
+  return (
+    <section className="notebook-panel">
+      <div className="notebook-list-panel">
+        <div className="section-toolbar notebook-list-heading">
+          <div><p className="eyebrow">Notebook</p><h2>笔记本</h2></div>
+          <button className="primary-button" type="button" onClick={() => { saveNote(); onCreateNote(); }}><Plus size={16} />新建</button>
+        </div>
+        <div className="notebook-list">
+          {notes.length ? notes.map((note) => (
+            <button className={`notebook-list-item ${note.id === selectedNote?.id ? "is-active" : ""}`} key={note.id} type="button" onClick={() => { saveNote(); onSelectNote(note.id); }}>
+              <strong>{note.title || "未命名笔记"}</strong>
+              <span>{formatDateTime(note.updatedAt || note.createdAt)}</span>
+            </button>
+          )) : <EmptyState icon={<BookOpen size={22} />} text="还没有笔记，点“新建”开始记录。" />}
+        </div>
+      </div>
+      <div className="notebook-editor-panel">
+        {selectedNote ? <>
+          <div className="notebook-editor-heading">
+            <input className="notebook-title-input" aria-label="笔记标题" placeholder="笔记标题" value={title} onChange={(event) => { setTitle(event.target.value); setStatus(""); setIsDirty(true); }} />
+            <div className="notebook-actions">
+              <span role="status">{status}</span>
+              <button className="primary-button" type="button" onClick={saveNote}><Save size={16} />保存</button>
+              <button className="icon-button" type="button" title="删除笔记" onClick={() => {
+                if (window.confirm("确定删除这条笔记吗？")) onDeleteNote(selectedNote.id);
+              }}><Trash2 size={16} /></button>
+            </div>
+          </div>
+          <div className="notebook-format-toolbar" aria-label="富文本格式">
+            <button type="button" onClick={() => format("bold")}><strong>B</strong></button>
+            <button type="button" onClick={() => format("italic")}><em>I</em></button>
+            <button type="button" onClick={() => format("insertUnorderedList")}>• 列表</button>
+            <button type="button" onClick={() => format("insertOrderedList")}>1. 列表</button>
+            <button type="button" onClick={addAttachments}><Paperclip size={15} />添加附件</button>
+          </div>
+          <div
+            className="notebook-rich-editor"
+            contentEditable
+            suppressContentEditableWarning
+            role="textbox"
+            aria-label="笔记内容"
+            aria-multiline="true"
+            ref={editorRef}
+            onInput={(event) => { setContent(event.currentTarget.innerHTML); setStatus(""); setIsDirty(true); }}
+          />
+          {attachments.length ? <div className="notebook-attachments" aria-label="笔记附件">
+            {attachments.map((attachment) => <div className="notebook-attachment" key={attachment.id}>
+              {attachment.type === "image" ? <ImageIcon size={16} /> : <Paperclip size={16} />}
+              <span>{attachment.name}</span>
+              <button type="button" onClick={() => onPreviewAttachment(attachment)}>预览</button>
+              <button type="button" onClick={() => onOpenAttachment(attachment)}>打开</button>
+              <button className="icon-button" type="button" title="移除附件" onClick={() => { setAttachments((current) => current.filter((item) => item.id !== attachment.id)); setIsDirty(true); }}><X size={14} /></button>
+            </div>)}
+          </div> : null}
+        </> : <EmptyState icon={<FileText size={22} />} text="选择一条笔记，或新建笔记开始记录。" />}
+      </div>
+    </section>
   );
 }
 

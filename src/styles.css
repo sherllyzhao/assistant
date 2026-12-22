@@ -3777,42 +3777,6 @@ textarea:focus {
   white-space: normal;
 }
 
-.commands-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.command-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-}
-
-.command-item code {
-  flex: 1;
-  display: block;
-  font-family: "Courier New", monospace;
-  font-size: 12px;
-  color: var(--accent-strong);
-  background: var(--surface-muted);
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  margin-bottom: 4px;
-  word-break: break-all;
-}
-
-.command-item p {
-  margin: 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-
 .tips-list {
   list-style: none;
   padding: 0;
@@ -4741,4 +4705,63 @@ textarea:focus {
   .side-rail {
     align-items: start;
   }
+}
+
+
+.notebook-panel {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  gap: 18px;
+  min-height: 620px;
+  height: 100%;
+}
+
+.notebook-list-panel,
+.notebook-editor-panel {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  padding: 18px;
+}
+
+.notebook-list-panel { display: flex; flex-direction: column; }
+.notebook-list-heading { align-items: center; }
+.notebook-list { display: grid; align-content: start; gap: 8px; overflow: auto; }
+.notebook-list-item {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.notebook-list-item:hover,
+.notebook-list-item.is-active { border-color: var(--line); background: var(--surface); }
+.notebook-list-item span { color: var(--muted); font-size: 12px; }
+.notebook-editor-panel { display: flex; flex-direction: column; gap: 12px; }
+.notebook-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.notebook-title-input { min-width: 0; flex: 1; padding: 8px 2px; border: 0; outline: 0; background: transparent; color: inherit; font-size: 22px; font-weight: 700; }
+.notebook-actions { display: flex; align-items: center; gap: 8px; }
+.notebook-actions [role="status"] { color: var(--muted); font-size: 12px; }
+.notebook-format-toolbar { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line, rgba(120, 130, 150, 0.2)); }
+.notebook-format-toolbar button,
+.notebook-attachment > button:not(.icon-button) { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; background: transparent; color: inherit; cursor: pointer; }
+.notebook-rich-editor { min-height: 360px; flex: 1; padding: 8px 2px; outline: 0; line-height: 1.7; overflow-wrap: anywhere; }
+.notebook-rich-editor:empty::before { content: "在这里记录……"; color: var(--muted); pointer-events: none; }
+.notebook-rich-editor ul,
+.notebook-rich-editor ol { padding-left: 24px; }
+.notebook-attachments { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line, rgba(120, 130, 150, 0.2)); }
+.notebook-attachment { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.notebook-attachment > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 760px) {
+  .notebook-panel { grid-template-columns: 1fr; min-height: auto; }
+  .notebook-list-panel { max-height: 240px; }
+  .notebook-editor-heading { align-items: flex-start; flex-direction: column; }
+  .notebook-actions { align-self: flex-end; }
 }

@@ -33,6 +33,7 @@ export const initialData = {
   habits: [],
   vaultCandidates: [],
   reminders: [],
+  notes: [],
   tombstones: [],
   settings: {
     soundEnabled: true,
@@ -308,6 +309,7 @@ function hasMeaningfulData(data) {
     "habits",
     "vaultCandidates",
     "reminders",
+    "notes",
     "tombstones",
   ].some((collection) => normalized[collection].length > 0);
 }

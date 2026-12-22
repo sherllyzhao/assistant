@@ -1,13 +1,11 @@
 import { useState } from "react";
-import { ExternalLink, Download, FileText, FolderOpen, Plus, Search, Trash2, Copy, Edit2, Wrench, BookOpen, Keyboard, Lightbulb } from "lucide-react";
-import { getToolsLibraryLinks, getToolsLibraryCommands, openToolsLibrary } from "../lib/toolsLibrary.js";
+import { ExternalLink, Download, FileText, FolderOpen, Plus, Search, Trash2, Copy, Edit2, Wrench, BookOpen, Lightbulb } from "lucide-react";
+import { getToolsLibraryLinks, openToolsLibrary } from "../lib/toolsLibrary.js";
 import { searchTools, filterToolsByCategory } from "../lib/toolsLibrary.js";
 import { toolCategories, emptyToolDraft, createTool, getToolCategoryMeta } from "../lib/domain.js";
 
 export function ToolsLibraryPanel({ tools = [], onDeleteTool, onToolsChange }) {
   const links = getToolsLibraryLinks();
-  const commands = getToolsLibraryCommands();
-
   const [draft, setDraft] = useState({ ...emptyToolDraft });
   const [editingId, setEditingId] = useState("");
   const [searchKeyword, setSearchKeyword] = useState("");
@@ -83,12 +81,6 @@ export function ToolsLibraryPanel({ tools = [], onDeleteTool, onToolsChange }) {
     } catch (error) {
       alert(error.message || "打开失败");
     }
-  }
-
-  function copyCommand(command) {
-    navigator.clipboard.writeText(command).then(() => {
-      alert("命令已复制到剪贴板");
-    });
   }
 
   return (
@@ -259,29 +251,6 @@ export function ToolsLibraryPanel({ tools = [], onDeleteTool, onToolsChange }) {
               </div>
               <ExternalLink size={16} />
             </button>
-          ))}
-        </div>
-      </section>
-
-      {/* 命令行快速命令 */}
-      <section className="tools-section">
-        <h3><Keyboard size={18} />命令行快速命令</h3>
-        <div className="commands-list">
-          {commands.map((item, index) => (
-            <div key={index} className="command-item">
-              <div>
-                <code>{item.command}</code>
-                <p>{item.description}</p>
-              </div>
-              <button
-                className="icon-button"
-                type="button"
-                onClick={() => copyCommand(item.command)}
-                title="复制命令"
-              >
-                <Download size={16} />
-              </button>
-            </div>
           ))}
         </div>
       </section>
