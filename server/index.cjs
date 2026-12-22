@@ -567,6 +567,48 @@ async function changeAccountUsername(user, session, body) {
   };
 }
 
+async function changeAccountDisplayName(user, session, body) {
+  const currentPassword = String(body?.currentPassword || "");
+  const nextDisplayName = String(body?.nextDisplayName || "").trim().slice(0, 40);
+
+  if (!nextDisplayName) {
+    throw createHttpError(400, "昵称不能为空");
+  }
+
+  if (nextDisplayName.length < 1 || nextDisplayName.length > 40) {
+    throw createHttpError(400, "昵称需为 1-40 位");
+  }
+
+  if (!verifyPassword(currentPassword, user.password)) {
+    throw createHttpError(401, "当前密码不正确");
+  }
+
+  if (nextDisplayName === user.displayName) {
+    throw createHttpError(400, "新昵称不能和当前昵称相同");
+  }
+
+  const users = await getUsersCollection();
+  const now = new Date();
+
+  try {
+    const updateResult = await users.updateOne(
+      { id: user.id },
+      { $set: { displayName: nextDisplayName, updatedAt: now } },
+    );
+
+    if (!updateResult.matchedCount) {
+      throw createHttpError(500, "账号更新失败，请重新登录后再试");
+    }
+  } catch (error) {
+    throw error;
+  }
+
+  return {
+    ok: true,
+    user: publicUser({ ...user, displayName: nextDisplayName, updatedAt: now }),
+  };
+}
+
 async function getAuthenticatedSession(request) {
   const token = getBearerToken(request);
 
@@ -680,6 +722,16 @@ function createServer() {
     try {
       response.json(
         await changeAccountUsername(request.sherllyAuth.user, request.sherllyAuth.session, request.body),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.put("/api/auth/displayName", requireAccount, async (request, response, next) => {
+    try {
+      response.json(
+        await changeAccountDisplayName(request.sherllyAuth.user, request.sherllyAuth.session, request.body),
       );
     } catch (error) {
       next(error);

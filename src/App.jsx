@@ -459,6 +459,9 @@ function App() {
   const [usernameDraft, setUsernameDraft] = useState(() => ({ currentPassword: "", nextUsername: account?.username || "" }));
   const [usernameStatus, setUsernameStatus] = useState({ type: "", message: "" });
   const [isUsernameSaving, setIsUsernameSaving] = useState(false);
+  const [displayNameDraft, setDisplayNameDraft] = useState(() => ({ currentPassword: "", nextDisplayName: account?.displayName || "" }));
+  const [displayNameStatus, setDisplayNameStatus] = useState({ type: "", message: "" });
+  const [isDisplayNameSaving, setIsDisplayNameSaving] = useState(false);
   const [draft, setDraft] = useState(emptyTaskDraft);
   const [editingId, setEditingId] = useState("");
   const [vaultDraft, setVaultDraft] = useState(createEmptyVaultDraft);
@@ -2732,6 +2735,58 @@ function App() {
     }
   }
 
+  async function submitDisplayNameChange(event) {
+    event.preventDefault();
+    setDisplayNameStatus({ type: "", message: "" });
+
+    const nextDisplayName = displayNameDraft.nextDisplayName.trim();
+    if (!nextDisplayName) {
+      setDisplayNameStatus({ type: "error", message: "昵称不能为空" });
+      return;
+    }
+
+    if (nextDisplayName.length < 1 || nextDisplayName.length > 40) {
+      setDisplayNameStatus({ type: "error", message: "昵称需为 1-40 位" });
+      return;
+    }
+
+    if (nextDisplayName === String(account?.displayName || "")) {
+      setDisplayNameStatus({ type: "error", message: "新昵称不能与当前昵称相同" });
+      return;
+    }
+
+    if (!displayNameDraft.currentPassword) {
+      setDisplayNameStatus({ type: "error", message: "请输入当前密码以确认修改" });
+      return;
+    }
+
+    setIsDisplayNameSaving(true);
+
+    try {
+      const result = await changeDisplayName({
+        currentPassword: displayNameDraft.currentPassword,
+        nextDisplayName,
+      });
+      if (result?.user) {
+        setAccount(result.user);
+      }
+      setDisplayNameDraft({ currentPassword: "", nextDisplayName: result?.user?.displayName || nextDisplayName });
+      setDisplayNameStatus({ type: "success", message: "昵称已更新" });
+    } catch (error) {
+      console.error(error);
+
+      if (isAuthRequiredError(error)) {
+        setAccount(null);
+        setAuthError(error.message || "请重新登录 Sherlly 账号");
+        return;
+      }
+
+      setDisplayNameStatus({ type: "error", message: error.message || "修改昵称失败，请稍后重试" });
+    } finally {
+      setIsDisplayNameSaving(false);
+    }
+  }
+
   async function submitPasswordChange(event) {
     event.preventDefault();
     setPasswordStatus({ type: "", message: "" });
@@ -2876,7 +2931,16 @@ function App() {
 
       {syncError ? (
         <section className="sync-error-banner" role="alert">
-          {syncError}
+          <span>{syncError}</span>
+          <button
+            className="sync-error-dismiss"
+            type="button"
+            onClick={() => setSyncError("")}
+            aria-label="关闭同步提示"
+            title="关闭"
+          >
+            <X size={16} />
+          </button>
         </section>
       ) : null}
 

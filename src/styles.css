@@ -219,6 +219,10 @@ button:disabled {
 }
 
 .sync-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin: -8px 0 16px;
   padding: 11px 13px;
   color: var(--danger);
@@ -228,6 +232,30 @@ button:disabled {
   font-size: 13px;
   font-weight: 600;
   line-height: 1.5;
+}
+
+.sync-error-dismiss {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.sync-error-dismiss:hover {
+  background: rgba(var(--danger-rgb), 0.1);
+}
+
+.sync-error-dismiss:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 .sync-status-banner {
