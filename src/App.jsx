@@ -629,8 +629,9 @@ function App() {
         time: String(draft?.time || ""),
         days: [...new Set(Array.isArray(draft?.days) ? draft.days : [])].sort((left, right) => left - right),
         enabled: draft?.enabled !== false,
-        repeatEnabled: draft?.repeatEnabled === true,
-        repeatMinutes: Math.max(1, Math.min(60, Number(draft?.repeatMinutes) || 5)),
+        repeatEnabled: true,
+        repeatMinutes: 5,
+        completedDate: typeof draft?.completedDate === "string" ? draft.completedDate : existing?.completedDate || "",
         createdAt: existing?.createdAt || now,
         updatedAt: now,
       };

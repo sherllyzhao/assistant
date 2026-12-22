@@ -31,14 +31,14 @@ describe("reminder runtime adapter", () => {
 
     await runtime.syncReminders([reminder]);
 
-    expect(electronApi.saveReminder).toHaveBeenCalledWith({ ...reminder, repeatEnabled: false, repeatMinutes: 5 });
+    expect(electronApi.saveReminder).toHaveBeenCalledWith({ ...reminder, repeatEnabled: true, repeatMinutes: 5, completedDate: "" });
     expect(electronApi.deleteReminder).not.toHaveBeenCalled();
   });
 });
 
 
 describe("browser recurring notifications", () => {
-  it("repeats through the selected duration and stops after disabling", async () => {
+  it("repeats every five minutes and stops after marking the day complete", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 11, 7, 17, 59, 45));
     const values = new Map();
@@ -54,15 +54,15 @@ describe("browser recurring notifications", () => {
       vi.resetModules();
       const { getReminderRuntime: createRuntime } = await import("../src/lib/reminderStore.js");
       const runtime = createRuntime();
-      const repeated = { ...reminder, repeatEnabled: true, repeatMinutes: 2 };
+      const repeated = { ...reminder, repeatEnabled: true, repeatMinutes: 5 };
       await runtime.syncReminders([repeated]);
       await vi.advanceTimersByTimeAsync(15000);
       expect(NotificationMock).toHaveBeenCalledTimes(1);
       await runtime.syncReminders([repeated]);
-      await vi.advanceTimersByTimeAsync(60000);
+      await vi.advanceTimersByTimeAsync(5 * 60000);
       expect(NotificationMock).toHaveBeenCalledTimes(2);
-      await runtime.syncReminders([{ ...repeated, enabled: false }]);
-      await vi.advanceTimersByTimeAsync(120000);
+      await runtime.syncReminders([{ ...repeated, completedDate: "2026-12-07" }]);
+      await vi.advanceTimersByTimeAsync(10 * 60000);
       expect(NotificationMock).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
