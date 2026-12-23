@@ -48,12 +48,14 @@ function checkBrowserReminders() {
   let changed = false;
   const today = getLocalDateKey(now);
   const reminders = readBrowserRuntimeReminders().map((reminder) => {
-    if (!reminder.enabled || reminder.completedDate === today) return reminder;
+    if (!reminder.enabled || reminder.completedDate === today
+      || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(reminder.time)
+      || reminder.time > time || !reminder.days?.includes(now.getDay())) return reminder;
 
     let next = reminder;
     let due = false;
     const occurrence = getBrowserOccurrenceKey(reminder, now);
-    if (reminder.time === time && reminder.days.includes(now.getDay()) && reminder.lastOccurrence !== occurrence) {
+    if (reminder.lastOccurrence !== occurrence) {
       due = true;
       next = { ...reminder, lastOccurrence: occurrence, nextRepeatAt: now.getTime() + 5 * 60000 };
     } else if (reminder.lastOccurrence === occurrence && reminder.nextRepeatAt && now.getTime() >= reminder.nextRepeatAt) {
@@ -98,7 +100,7 @@ function createBrowserReminderRuntime() {
           && JSON.stringify(current.days) === JSON.stringify(reminder.days);
         return {
           ...reminder,
-          ...(current?.lastOccurrence ? { lastOccurrence: current.lastOccurrence } : {}),
+          ...(sameSchedule && current.lastOccurrence ? { lastOccurrence: current.lastOccurrence } : {}),
           ...(sameSchedule && current.nextRepeatAt ? { nextRepeatAt: current.nextRepeatAt } : {}),
           ...(reminder.completedDate ? { completedDate: reminder.completedDate } : {}),
         };

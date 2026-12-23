@@ -85,6 +85,18 @@ export class SherllyUserData extends DurableObject {
           expires_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS integration_preferences (
+          provider TEXT PRIMARY KEY,
+          enabled INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS external_message_receipts (
+          provider TEXT NOT NULL,
+          message_id TEXT NOT NULL,
+          received_at TEXT NOT NULL,
+          PRIMARY KEY (provider, message_id)
+        );
+        CREATE INDEX IF NOT EXISTS external_message_receipts_received
+          ON external_message_receipts (received_at);
       `);
     });
   }
@@ -144,7 +156,9 @@ export class SherllyUserData extends DurableObject {
     const current = this.readCurrent();
     const normalized = await normalizeStoredEnvelope(current);
 
-    if (normalized && normalized.checksum !== current.checksum) {
+    const latest = this.readCurrent();
+    if (normalized && normalized.checksum !== current.checksum &&
+        latest?.revision === current.revision && latest?.checksum === current.checksum) {
       this.saveCurrent(normalized);
     }
 
@@ -217,7 +231,7 @@ export class SherllyUserData extends DurableObject {
       };
     }
 
-    const current = this.readCurrent();
+    let current = this.readCurrent();
     const payloadData = {
       ...payload.data,
       ...(schemaVersion < 4 && !Object.prototype.hasOwnProperty.call(payload.data, "reminders")
@@ -248,6 +262,8 @@ export class SherllyUserData extends DurableObject {
       revision: 0,
       deviceId,
     });
+    // Hashing yields: a callback may have appended candidates in the meantime.
+    current = this.readCurrent();
     const currentRevision = current?.revision || 0;
 
     if (baseRevision !== currentRevision) {
@@ -278,6 +294,72 @@ export class SherllyUserData extends DurableObject {
       ok: true,
       envelope: nextEnvelope,
     };
+  }
+
+  getWeComStatus() {
+    const preferences = firstRow(this.state.storage.sql.exec(
+      "SELECT enabled FROM integration_preferences WHERE provider = ?", "wecom",
+    ));
+    const received = firstRow(this.state.storage.sql.exec(
+      "SELECT MAX(received_at) AS last_received_at FROM external_message_receipts WHERE provider = ?", "wecom",
+    ));
+    return { enabled: preferences?.enabled === 1, lastReceivedAt: received?.last_received_at || "" };
+  }
+
+  setWeComEnabled(enabled) {
+    if (typeof enabled !== "boolean") throw new Error("企业微信接收设置无效");
+    this.state.storage.sql.exec(
+      "INSERT INTO integration_preferences (provider, enabled) VALUES (?, ?) ON CONFLICT(provider) DO UPDATE SET enabled = excluded.enabled",
+      "wecom", enabled ? 1 : 0,
+    );
+    return this.getWeComStatus();
+  }
+
+  async appendExternalCandidates(payload) {
+    const { messageId, candidates, vaultCandidates } = payload || {};
+    if (typeof messageId !== "string" || !messageId || messageId.length > 256 ||
+        !Array.isArray(candidates) || candidates.length > 20 ||
+        !Array.isArray(vaultCandidates) || vaultCandidates.length > 5 ||
+        [...candidates, ...vaultCandidates].some((item) =>
+          !item?.id || item.source !== "企业微信应用" || item.sourceMessageId !== messageId)) {
+      return { ok: false, code: "INVALID_EXTERNAL_CANDIDATES" };
+    }
+
+    // Serialize consent, hashing, receipt and snapshot writes against all RPCs.
+    return this.state.blockConcurrencyWhile(async () => {
+      if (!this.getWeComStatus().enabled) return { ok: true, skipped: true };
+      const receipt = firstRow(this.state.storage.sql.exec(
+        "SELECT message_id FROM external_message_receipts WHERE provider = ? AND message_id = ?",
+        "wecom", messageId,
+      ));
+      if (receipt) return { ok: true, duplicate: true };
+
+      const current = this.readCurrent();
+      if (!current) throw new Error("账号数据尚未初始化");
+      const hasCandidates = candidates.length > 0 || vaultCandidates.length > 0;
+      const next = hasCandidates ? await createSyncEnvelope({
+        ...current.data,
+        candidates: [...candidates, ...current.data.candidates],
+        vaultCandidates: [...vaultCandidates, ...current.data.vaultCandidates],
+      }, { revision: current.revision + 1, deviceId: "wecom-callback" }) : current;
+
+      this.state.storage.transactionSync(() => {
+        if (hasCandidates) {
+          this.saveBackup(current);
+          this.saveCurrent(next);
+        }
+        const now = new Date();
+        this.state.storage.sql.exec(
+          "INSERT INTO external_message_receipts (provider, message_id, received_at) VALUES (?, ?, ?)",
+          "wecom", messageId, now.toISOString(),
+        );
+        this.state.storage.sql.exec(
+          "DELETE FROM external_message_receipts WHERE received_at < ?",
+          new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString(),
+        );
+      });
+      return { ok: true, duplicate: false, revision: next.revision };
+    });
   }
 
   async saveOAuthState(payload) {

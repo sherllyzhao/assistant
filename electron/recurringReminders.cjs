@@ -6,8 +6,9 @@ function isRecurringReminderDue(reminder, now = new Date()) {
   if (!reminder || reminder.enabled !== true) return false;
   const [hour, minute] = String(reminder.time || "").split(":").map(Number);
   const days = Array.isArray(reminder.days) ? reminder.days : [];
-  return Number.isInteger(hour) && Number.isInteger(minute)
-    && hour === now.getHours() && minute === now.getMinutes() && days.includes(now.getDay());
+  return Number.isInteger(hour) && hour >= 0 && hour <= 23
+    && Number.isInteger(minute) && minute >= 0 && minute <= 59
+    && now.getHours() * 60 + now.getMinutes() >= hour * 60 + minute && days.includes(now.getDay());
 }
 
 function getLocalDateKey(now = new Date()) {
@@ -98,10 +99,10 @@ function createReminderStore(filePath) {
       const timestamp = now.getTime();
       const today = getLocalDateKey(now);
       const next = reminders.map((item) => {
-        if (!item.enabled || item.completedDate === today) return item;
+        if (item.completedDate === today || !isRecurringReminderDue(item, now)) return item;
 
         const occurrence = getReminderOccurrenceKey(item, now);
-        if (isRecurringReminderDue(item, now) && item.lastOccurrence !== occurrence) {
+        if (item.lastOccurrence !== occurrence) {
           due.push(item);
           return { ...item, lastOccurrence: occurrence, nextRepeatAt: timestamp + 5 * 60000 };
         }

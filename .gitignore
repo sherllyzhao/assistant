@@ -4,6 +4,8 @@ release/
 electron/renderer-config.json
 .env
 .env.local
+.dev.vars
+.dev.vars.*
 npm-debug.log*
 .wrangler/
 .history
@@ -12,5 +14,6 @@ debug.log
 /.idea
 /.expo/
 mobile/.expo/
-tests
+tests/*
+!tests/wecomIntegration.test.js
 /.codex-worktrees

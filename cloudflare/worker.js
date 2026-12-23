@@ -1,4 +1,9 @@
 import { DEFAULT_SYNC_DATA, normalizeSyncData } from "../src/lib/syncModel.js";
+import {
+  decryptWeComMessage, getWeComParameters, parseWeComXml, readWeComBody,
+  readWeComEnvelope, verifyWeComSignature, MAX_WECOM_CALLBACK_BYTES,
+} from "./wecom.js";
+import { createWeComCandidates } from "../src/lib/wecomMessages.js";
 
 export { SherllyUserData } from "./userDataStore.js";
 
@@ -132,6 +137,121 @@ function createHttpError(status, message) {
   const error = new Error(message);
   error.status = status;
   return error;
+}
+
+function getWeComConfig(env) {
+  const config = {
+    token: String(env.WECOM_TOKEN || "").trim(),
+    encodingAesKey: String(env.WECOM_ENCODING_AES_KEY || "").trim(),
+    corpId: String(env.WECOM_CORP_ID || "").trim(),
+    agentId: String(env.WECOM_AGENT_ID || "").trim(),
+  };
+  if (Object.values(config).some((value) => !value)) {
+    throw createHttpError(503, "企业微信回调尚未完成 Worker 配置");
+  }
+  if (!/^[A-Za-z0-9+/]{43}$/.test(config.encodingAesKey) ||
+      !/^[A-Za-z0-9_-]{1,80}$/.test(config.corpId) || !/^\d{1,20}$/.test(config.agentId)) {
+    throw createHttpError(503, "企业微信回调配置无效");
+  }
+  return config;
+}
+
+function parseWeComUserMap(value) {
+  try {
+    const parsed = JSON.parse(value);
+    if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error();
+    if (Object.entries(parsed).some(([memberId, userId]) =>
+      !/^[A-Za-z0-9_.@-]{1,128}$/.test(memberId) ||
+      typeof userId !== "string" || !/^[\w:.-]{1,80}$/.test(userId))) throw new Error();
+    return parsed;
+  } catch {
+    throw createHttpError(503, "企业微信成员映射配置无效");
+  }
+}
+
+async function getWeComIntegrationStatus(request, env, userId) {
+  let configured = false;
+  let mapped = false;
+  try {
+    getWeComConfig(env);
+    const userMap = parseWeComUserMap(env.WECOM_USER_MAP_JSON || "{}");
+    configured = true;
+    mapped = Object.values(userMap).includes(userId);
+  } catch {
+    // Expose readiness, never secret values or the mapping for other accounts.
+  }
+  const status = await getUserDataStoreStub(env, userId).getWeComStatus();
+  return {
+    provider: "wecom",
+    configured,
+    mapped,
+    enabled: status.enabled,
+    receiving: configured && mapped && status.enabled,
+    lastReceivedAt: status.lastReceivedAt,
+    userId,
+    callbackUrl: new URL("/api/integrations/wecom/callback", request.url).href,
+  };
+}
+
+function textResponse(value, status = 200) {
+  return new Response(value, {
+    status,
+    headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
+async function handleWeComCallback(request, env) {
+  if (!["GET", "POST"].includes(request.method)) return textResponse("Method not allowed", 405);
+  const config = getWeComConfig(env);
+  const url = new URL(request.url);
+  const { timestamp, nonce, signature } = getWeComParameters(url);
+
+  if (request.method === "GET") {
+    const encryptedEcho = url.searchParams.get("echostr") || "";
+    if (url.searchParams.getAll("echostr").length !== 1 ||
+        !encryptedEcho || encryptedEcho.length > MAX_WECOM_CALLBACK_BYTES) {
+      throw createHttpError(400, "企业微信回调格式无效");
+    }
+    if (!await verifyWeComSignature(config.token, timestamp, nonce, encryptedEcho, signature)) {
+      throw createHttpError(403, "企业微信回调签名无效");
+    }
+    return textResponse(await decryptWeComMessage(encryptedEcho, config.encodingAesKey, config.corpId));
+  }
+
+  const envelope = readWeComEnvelope(await readWeComBody(request));
+  if (!await verifyWeComSignature(config.token, timestamp, nonce, envelope.encrypted, signature)) {
+    throw createHttpError(403, "企业微信回调签名无效");
+  }
+  const message = parseWeComXml(await decryptWeComMessage(envelope.encrypted, config.encodingAesKey, config.corpId));
+  if (message.toUserName !== config.corpId || (envelope.corpId && envelope.corpId !== config.corpId)) {
+    throw createHttpError(403, "企业微信 CorpID 不匹配");
+  }
+  if (message.agentId !== config.agentId || (envelope.agentId && envelope.agentId !== config.agentId)) {
+    throw createHttpError(403, "企业微信应用 AgentID 不匹配");
+  }
+  if (message.msgType !== "text") return textResponse("success");
+  if (!message.content) return textResponse("success");
+  if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(message.messageId) ||
+      !/^[A-Za-z0-9_.@-]{1,128}$/.test(message.fromUserName) ||
+      !/^\d{1,12}$/.test(message.createTime) || Number(message.createTime) <= 0 ||
+      Number(message.createTime) * 1000 > Date.now() + 10 * 60 * 1000) {
+    throw createHttpError(400, "企业微信消息字段无效");
+  }
+  if (new TextEncoder().encode(message.content).byteLength > 16000) {
+    throw createHttpError(413, "企业微信文本超过限制");
+  }
+
+  const userMap = parseWeComUserMap(env.WECOM_USER_MAP_JSON || "{}");
+  if (!Object.hasOwn(userMap, message.fromUserName)) return textResponse("success");
+  const userId = userMap[message.fromUserName];
+  const store = getUserDataStoreStub(env, userId);
+  if (!(await store.getWeComStatus()).enabled) return textResponse("success");
+
+  // Recover legacy data before the first callback writes a newer revision.
+  await loadData(env, userId);
+  const result = await store.appendExternalCandidates(createWeComCandidates(message));
+  if (!result?.ok) throw createHttpError(503, "企业微信候选暂时无法保存");
+  return textResponse("success");
 }
 
 function bytesToBase64Url(bytes) {
@@ -1480,7 +1600,8 @@ async function handleRequest(request, env) {
     !url.pathname.startsWith("/api/auth/") &&
     !url.pathname.startsWith("/api/attachments") &&
     url.pathname !== "/api/ai" &&
-    !url.pathname.startsWith("/api/integrations/google/")
+    !url.pathname.startsWith("/api/integrations/google/") &&
+    !url.pathname.startsWith("/api/integrations/wecom/")
   ) {
     return jsonResponse(request, env, { ok: false, message: "Not found" }, 404);
   }
@@ -1491,6 +1612,10 @@ async function handleRequest(request, env) {
   // SHERLLY_API_TOKEN 仅保留为兼容配置，不作为普通客户端请求的硬门槛。
   if (isGoogleOAuthCallback && request.method === "GET") {
     return handleGoogleOAuthCallback(request, env);
+  }
+
+  if (url.pathname === "/api/integrations/wecom/callback") {
+    return handleWeComCallback(request, env);
   }
 
   if (url.pathname === "/api/auth/register" && request.method === "POST") {
@@ -1526,6 +1651,23 @@ async function handleRequest(request, env) {
   const auth = await getAuthenticatedSession(request, env);
   const authDuration = Date.now() - authStartedAt;
   const userId = normalizeUserId(auth.user.id);
+
+  if (url.pathname === "/api/integrations/wecom/status" && request.method === "GET") {
+    const response = jsonResponse(request, env, await getWeComIntegrationStatus(request, env, userId));
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  }
+
+  if (url.pathname === "/api/integrations/wecom/settings" && request.method === "PUT") {
+    const body = await request.json();
+    if (typeof body?.enabled !== "boolean") throw createHttpError(400, "请指定是否接收企业微信消息");
+    const status = await getWeComIntegrationStatus(request, env, userId);
+    if (body.enabled && (!status.configured || !status.mapped)) {
+      throw createHttpError(409, "请先完成企业微信配置及当前账号的成员映射");
+    }
+    await getUserDataStoreStub(env, userId).setWeComEnabled(body.enabled);
+    return jsonResponse(request, env, await getWeComIntegrationStatus(request, env, userId));
+  }
 
   if (url.pathname === "/api/integrations/google/start" && request.method === "GET") {
     return jsonResponse(request, env, await startGoogleOAuth(env, request, userId));

@@ -101,6 +101,43 @@ curl -X POST -H "Content-Type: application/json" -H "X-Sherlly-Token: <后台tok
   "https://你的-worker域名/api/auth/register"
 ```
 
+### 企业微信自建应用回调
+
+企业微信回调只接收成员发给自建应用的文本消息，不读取员工会话存档或群聊。回调地址为：
+
+```text
+https://你的-worker域名/api/integrations/wecom/callback
+```
+
+在企业微信应用的“接收消息”设置中填写该 URL、Token 和 EncodingAESKey。Worker 侧需写入以下 Secret：
+
+```bash
+npx wrangler secret put WECOM_TOKEN
+npx wrangler secret put WECOM_ENCODING_AES_KEY
+npx wrangler secret put WECOM_CORP_ID
+npx wrangler secret put WECOM_USER_MAP_JSON
+```
+
+`WECOM_USER_MAP_JSON` 是企业微信成员 `UserID` 到 Sherlly 登录用户内部 ID 的 JSON 映射，例如 `{"wecom-user-id":"sherlly-user-id"}`。只映射明确获准的成员；未映射成员的消息会被忽略。用户在 Sherlly 的“外部连接 → 企业微信自建应用 → 管理员配置参考”可查看自己的内部用户 ID 和回调地址，不要填登录昵称。
+
+在 `wrangler.jsonc` 的 `vars.WECOM_AGENT_ID` 填写自建应用的 AgentID（必填）；它是应用编号，不是 CorpID。Token 与 EncodingAESKey 必须与企业微信后台一致，密钥仅通过 Secret 配置。部署 Worker 后，在企业微信后台完成 URL 验证。GET 验证不要求成员映射或用户启用接收。
+
+随后登录 Sherlly，在“外部连接 → 企业微信自建应用”检查“配置完成、当前账号已映射”，再点击“我已确认范围，启用接收”。接收默认关闭，可随时点“暂停接收”；映射调整、用户撤销接收都会影响后续消息，其他账号不受影响。此设置保存在服务端，不随普通数据导入覆盖。
+
+向应用发送例如“王总：明天下午跟进合同”。系统按既有任务关键词逐行筛选，收到时用规则提取负责人和截止时间，相对日期固定按 `Asia/Shanghai` 解析。打开应用时每 30 秒同步候选；也可手动“刷新状态和候选”。候选展示来源和解析结果，用户确认后才创建正式任务；不调用 LLM，不自动发送回复。图片、语音等非文本消息不生成候选。
+
+含密码、口令、token、secret、API key 等模式的行不进入普通候选，只保留不含原文的安全速记提示。成员 ID、来源消息 ID 用于溯源。Worker 不记录消息正文或密钥。
+
+消息回执在用户 Durable Object 中保存 7 天，防止重试或用户确认后重复生成候选。接收时间戳允许前后 10 分钟；回调体限制 64 KiB，文本限制 16,000 字节，候选按既有规则最多 20 条。候选写入与回执在同一事务提交，普通同步沿用 revision 冲突处理。
+
+本地验证（建议 Node.js 22.13+，SQLite 测试使用内置 `node:sqlite`）：
+
+```bash
+node node_modules/vitest/vitest.mjs run tests/wecomIntegration.test.js tests/workerRouting.test.js tests/clipboardCapture.test.js
+```
+
+代码与本地测试不代表已完成真实企业微信联调。上线后还需实测 URL 验证、文本进入正确账号、未映射成员忽略、暂停后不再新增及重复回调不重复入库。
+
 ## exe 连接线上后台
 
 构建 exe 前，把前端环境变量指到线上后台：

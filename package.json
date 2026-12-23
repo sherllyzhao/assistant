@@ -34,6 +34,7 @@
     "tools:info": "bash tools-library/get-tool.sh info"
   },
   "dependencies": {
+    "@noble/ciphers": "2.5.0",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "electron-updater": "^6.8.3",

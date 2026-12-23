@@ -79,6 +79,22 @@ export const dailySlots = [
   { value: "evening", label: "晚上", startHour: 18, endHour: 24 },
 ];
 
+export const repeatModes = [
+  { value: "daily", label: "每日" },
+  { value: "weekly", label: "每周" },
+  { value: "monthly", label: "每月" },
+];
+
+export const repeatWeekDays = [
+  { value: 1, label: "周一" },
+  { value: 2, label: "周二" },
+  { value: 3, label: "周三" },
+  { value: 4, label: "周四" },
+  { value: 5, label: "周五" },
+  { value: 6, label: "周六" },
+  { value: 0, label: "周日" },
+];
+
 export const externalConnectionProviders = [
   {
     value: "google-calendar",
@@ -196,6 +212,9 @@ export const emptyTaskDraft = {
   reminderEndAt: "",
   dailyTarget: 0,
   dailySlotValues: [],
+  repeatMode: "daily",
+  repeatWeekdays: [1],
+  repeatMonthDays: [1],
   priority: "normal",
   status: "todo",
   waitingFor: "",
@@ -848,6 +867,36 @@ export function normalizeDailyTarget(value) {
   return Math.min(Math.max(numberValue, 0), 24);
 }
 
+export function normalizeTaskRepeat(task) {
+  const normalizeDays = (value, min, max) => [...new Set(Array.isArray(value) ? value : [])]
+    .filter((day) => Number.isInteger(day) && day >= min && day <= max)
+    .sort((left, right) => left - right);
+
+  return {
+    repeatMode: repeatModes.some((mode) => mode.value === task?.repeatMode) ? task.repeatMode : "daily",
+    repeatWeekdays: normalizeDays(task?.repeatWeekdays, 0, 6),
+    repeatMonthDays: normalizeDays(task?.repeatMonthDays, 1, 31),
+  };
+}
+
+export function isTaskScheduledOnDate(task, date = new Date()) {
+  const repeat = normalizeTaskRepeat(task);
+  if (repeat.repeatMode === "weekly") return repeat.repeatWeekdays.includes(date.getDay());
+  if (repeat.repeatMode === "monthly") return repeat.repeatMonthDays.includes(date.getDate());
+  return true;
+}
+
+export function formatTaskRepeat(task) {
+  const repeat = normalizeTaskRepeat(task);
+  if (repeat.repeatMode === "weekly") {
+    return repeatWeekDays.filter((day) => repeat.repeatWeekdays.includes(day.value)).map((day) => day.label).join("、") || "每周（未选日期）";
+  }
+  if (repeat.repeatMode === "monthly") {
+    return repeat.repeatMonthDays.length ? `每月 ${repeat.repeatMonthDays.join("、")} 号` : "每月（未选日期）";
+  }
+  return "每日";
+}
+
 export function normalizeDailySlots(value, fallbackTarget = 0) {
   const values = Array.isArray(value)
     ? value
@@ -1148,6 +1197,7 @@ export function createTask(draft, now = new Date()) {
     reminderEndAt: smartDraft.reminderEndAt || "",
     dailySlots: dailySlotValues,
     dailyTarget: dailySlotValues.length,
+    ...normalizeTaskRepeat(smartDraft),
     completionRecords: [],
     dailySlotReminderRecords: [],
     priority: smartDraft.priority || "normal",
@@ -1366,6 +1416,7 @@ export function getCurrentSlotValue(now = new Date()) {
 
 export function getDailyProgress(task, date = new Date()) {
   const slots = getTaskDailySlots(task);
+  const isScheduledDate = isTaskScheduledOnDate(task, date);
   const records = getTaskCompletionsForDate(task, date);
   const currentHour = date.getHours();
   const currentSlotValue = getCurrentSlotValue(date);
@@ -1374,9 +1425,9 @@ export function getDailyProgress(task, date = new Date()) {
   );
   const slotStates = slots.map((slotValue) => {
     const slot = getSlotMeta(slotValue);
-    const isDone = completedSlotValues.has(slotValue);
-    const isMissed = !isDone && currentHour >= slot.endHour;
-    const isAvailable = !isDone && !isMissed && slotValue === currentSlotValue;
+    const isDone = isScheduledDate && completedSlotValues.has(slotValue);
+    const isMissed = isScheduledDate && !isDone && currentHour >= slot.endHour;
+    const isAvailable = isScheduledDate && !isDone && !isMissed && currentHour >= slot.startHour && currentHour < slot.endHour;
 
     return {
       ...slot,
@@ -1388,7 +1439,7 @@ export function getDailyProgress(task, date = new Date()) {
   const done = slotStates.filter((slot) => slot.isDone).length;
   const missed = slotStates.filter((slot) => slot.isMissed).length;
   const available = slotStates.filter((slot) => slot.isAvailable).length;
-  const nextSlot = slotStates.find((slot) => !slot.isDone && !slot.isMissed) || null;
+  const nextSlot = isScheduledDate ? slotStates.find((slot) => !slot.isDone && !slot.isMissed) || null : null;
   const target = slots.length;
 
   return {
@@ -1396,8 +1447,9 @@ export function getDailyProgress(task, date = new Date()) {
     done,
     missed,
     available,
-    remaining: Math.max(target - done - missed, 0),
+    remaining: isScheduledDate ? Math.max(target - done - missed, 0) : 0,
     isScheduled: target > 0,
+    isScheduledDate,
     isReached: target > 0 && done >= target,
     nextSlot,
     slotStates,
@@ -1408,6 +1460,13 @@ export function getDailyProgress(task, date = new Date()) {
 export function getPendingDailySlotReminder(task, date = new Date()) {
   if (!isActiveTask(task)) {
     return null;
+  }
+
+  if (normalizeTaskRepeat(task).repeatMode !== "daily") {
+    const window = getTaskReminderWindow(task);
+    if (window.reminderStartAt && (date < new Date(window.reminderStartAt) || date > new Date(window.reminderEndAt))) {
+      return null;
+    }
   }
 
   const progress = getDailyProgress(task, date);
@@ -1431,6 +1490,10 @@ export function getPendingDailySlotReminder(task, date = new Date()) {
 
 export function shouldRemindTask(task, now = new Date()) {
   if (!isActiveTask(task)) {
+    return false;
+  }
+
+  if (normalizeTaskRepeat(task).repeatMode !== "daily") {
     return false;
   }
 
@@ -1548,6 +1611,13 @@ export function candidateToDraft(candidate) {
     source: candidate.source,
     note: candidate.text,
     attachments: normalizeAttachments(candidate.attachments),
+    ...(candidate.source === "企业微信应用" && candidate.analysis?.method === "rules" ? {
+      owner: String(candidate.analysis.owner || ""),
+      dueAt: candidate.analysis.dueAt || "",
+      reminderStartAt: candidate.analysis.reminderStartAt || "",
+      reminderEndAt: candidate.analysis.reminderEndAt || "",
+      priority: candidate.analysis.priority || "normal",
+    } : {}),
   }, now);
 }
 

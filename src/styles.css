@@ -287,6 +287,100 @@ button:disabled {
   background: rgba(217, 119, 6, 0.14);
 }
 
+.topbar-title-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.topbar-title-row h1 {
+  white-space: nowrap;
+}
+
+.sync-indicator {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sync-indicator-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 3px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  list-style: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sync-indicator-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.sync-indicator-trigger:hover,
+.sync-indicator[open] > summary {
+  background: var(--surface);
+  border-color: var(--line);
+}
+
+.sync-indicator-trigger:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.sync-indicator.is-synced { color: var(--success); }
+.sync-indicator.is-syncing { color: var(--accent); }
+.sync-indicator.is-pending { color: var(--warning-ink); }
+.sync-indicator.is-error { color: var(--danger); }
+
+.sync-indicator.is-pending > summary { background: var(--warning-soft); }
+.sync-indicator.is-error > summary { background: var(--danger-soft); }
+
+.sync-indicator-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 40;
+  display: grid;
+  gap: 9px;
+  width: min(320px, calc(100vw - 32px));
+  max-height: min(400px, 65vh);
+  overflow: auto;
+  padding: 14px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+
+.sync-indicator-panel p {
+  margin: 0;
+}
+
+.sync-indicator-panel small {
+  color: var(--muted);
+}
+
+.sync-indicator-message {
+  color: var(--muted);
+}
+
+.sync-indicator.is-error .sync-indicator-message {
+  color: var(--danger);
+}
+
+.sync-indicator-panel > button {
+  justify-self: start;
+  font-size: 12px;
+}
+
 .profile-muted {
   color: var(--muted);
   margin: 8px 0 14px;
@@ -4643,6 +4737,19 @@ textarea:focus {
   gap: 6px;
   min-height: 36px;
   padding: 0 6px;
+}
+
+.settings-content .repeat-date-options.is-weekly {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.settings-content .repeat-date-options.is-monthly {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.repeat-date-options .slot-option:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .settings-content > button {

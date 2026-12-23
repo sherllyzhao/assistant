@@ -50,6 +50,10 @@ import {
   createId,
   createClipboardCandidates,
   dailySlots,
+  repeatModes,
+  repeatWeekDays,
+  normalizeTaskRepeat,
+  formatTaskRepeat,
   detectCandidatesFromText,
   detectVaultCandidatesFromText,
   createDailyReport,
@@ -147,7 +151,9 @@ import { createTombstone, missingSyncRecords } from "./lib/syncModel.js";
 import { createDataExport, downloadDataExport, validateDataImport } from "./lib/dataPortability.js";
 import { runClientDiagnostics } from "./lib/diagnostics.js";
 import { ToolsLibraryPanel } from "./components/ToolsLibraryPanel.jsx";
+import { SyncStatusIndicator } from "./components/SyncStatusIndicator.jsx";
 import { RemindersPanel } from "./components/RemindersPanel.jsx";
+import { WeComConnectionPanel, useWeComSync } from "./components/WeComConnectionPanel.jsx";
 import { getReminderRuntime } from "./lib/reminderStore.js";
 
 const filterOptions = [
@@ -372,6 +378,7 @@ function taskToDraft(task) {
     reminderEndAt: toDateTimeInputValue(reminderWindow.reminderEndAt),
     dailyTarget: normalizeDailyTarget(task.dailyTarget),
     dailySlotValues: normalizeDailySlots(task.dailySlots, task.dailyTarget),
+    ...normalizeTaskRepeat(task),
     launchAction: normalizeLaunchAction(task.launchAction),
     priority: task.priority || "normal",
     status: task.status || "todo",
@@ -596,6 +603,13 @@ function App() {
       if (dataSessionRef.current === session) handleSyncError(error);
     });
   }
+
+  useWeComSync({
+    accountId: account?.id,
+    cloudEnabled: cloudSyncEnabled,
+    refreshData: () => dataSessionRef.current?.refresh(),
+    onError: handleSyncError,
+  });
 
   useEffect(() => {
     displayData(initialData);
@@ -1150,7 +1164,16 @@ function App() {
   );
   const slotLabels = dailySlots.filter((slot) => selectedDraftSlots.includes(slot.value)).map((slot) => slot.label);
   const reminderWindowLabel = [draft.reminderStartAt, draft.reminderEndAt].filter(Boolean).map(formatDateTime).join(" 至 ");
-  const scheduleSummary = [slotLabels.join("、") || "常规计划", reminderWindowLabel].filter(Boolean).join(" · ");
+  const draftRepeat = normalizeTaskRepeat(draft);
+  const isRepeatingByDate = draftRepeat.repeatMode !== "daily";
+  const repeatDateOptions = draftRepeat.repeatMode === "weekly"
+    ? repeatWeekDays
+    : Array.from({ length: 31 }, (_, index) => ({ value: index + 1, label: String(index + 1) }));
+  const repeatDateField = draftRepeat.repeatMode === "weekly" ? "repeatWeekdays" : "repeatMonthDays";
+  const scheduleSummary = [
+    selectedDraftSlots.length || isRepeatingByDate ? `${formatTaskRepeat(draft)} ${slotLabels.join("、")}`.trim() : "常规计划",
+    reminderWindowLabel,
+  ].filter(Boolean).join(" · ");
   const followUpSummary = [draft.waitingFor, draft.followUpAt && formatDateTime(draft.followUpAt)].filter(Boolean).join(" · ")
     || (draft.followUpNote || draft.followUpDraft ? "已填写" : "未设置");
   const domainLabel = workDomains.find((item) => item.value === draft.workDomain)?.label;
@@ -2016,6 +2039,32 @@ function App() {
     });
   }
 
+  function updateDraftRepeatMode(value) {
+    setDraft((current) => {
+      const slots = normalizeDailySlots(current.dailySlotValues, current.dailyTarget);
+      const nextSlots = value !== "daily" && !slots.length ? ["morning"] : slots;
+      const repeat = normalizeTaskRepeat(current);
+      return {
+        ...current,
+        repeatMode: value,
+        repeatWeekdays: value === "weekly" && !repeat.repeatWeekdays.length ? [1] : repeat.repeatWeekdays,
+        repeatMonthDays: value === "monthly" && !repeat.repeatMonthDays.length ? [1] : repeat.repeatMonthDays,
+        dailySlotValues: nextSlots,
+        dailyTarget: nextSlots.length,
+      };
+    });
+  }
+
+  function toggleDraftRepeatDate(value) {
+    setDraft((current) => {
+      const dates = normalizeTaskRepeat(current)[repeatDateField];
+      return {
+        ...current,
+        [repeatDateField]: dates.includes(value) ? dates.filter((day) => day !== value) : [...dates, value],
+      };
+    });
+  }
+
   function updateDraftLaunchAction(field, value) {
     setDraft((current) => ({
       ...current,
@@ -2064,6 +2113,7 @@ function App() {
             reminderEndAt: reminderWindow.reminderEndAt,
             dailySlots: dailySlotValues,
             dailyTarget: dailySlotValues.length,
+            ...normalizeTaskRepeat(draft),
             launchAction: normalizeLaunchAction(draft.launchAction),
             priority: draft.priority,
             status: draft.status,
@@ -2896,7 +2946,12 @@ function App() {
       <header className="topbar">
         <div>
           <p className="eyebrow">Sherlly Assistant</p>
-          <h1>工作事项闭环</h1>
+          <div className="topbar-title-row">
+            <h1>工作事项闭环</h1>
+            {cloudSyncEnabled && account ? (
+              <SyncStatusIndicator status={syncStatus} error={syncError} onRefresh={retryCloudSync} />
+            ) : null}
+          </div>
         </div>
         <div className="topbar-actions">
           {account ? (
@@ -2932,47 +2987,6 @@ function App() {
           </button>
         </div>
       </header>
-
-      {syncError ? (
-        <section className="sync-error-banner" role="alert">
-          <span>{syncError}</span>
-          <button
-            className="sync-error-dismiss"
-            type="button"
-            onClick={() => setSyncError("")}
-            aria-label="关闭同步提示"
-            title="关闭"
-          >
-            <X size={16} />
-          </button>
-        </section>
-      ) : null}
-
-      {cloudSyncEnabled && account ? (
-        <section className={`sync-status-banner is-${syncStatus.status}`} aria-live="polite">
-          <span>
-            {syncStatus.status === "offline-pending"
-              ? "离线待同步"
-              : syncStatus.status === "conflict-resolving"
-                ? "正在合并其他设备的更新"
-                : syncStatus.status === "syncing"
-                  ? "正在同步"
-                  : syncStatus.lastSyncedAt
-                    ? `上次同步：${new Date(syncStatus.lastSyncedAt).toLocaleString("zh-CN")}`
-                    : "等待首次同步"}
-          </span>
-          {syncStatus.message ? <small>{syncStatus.message}</small> : null}
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={retryCloudSync}
-            disabled={syncStatus.status === "syncing" || syncStatus.status === "conflict-resolving"}
-          >
-            <RefreshCw size={15} />
-            刷新数据
-          </button>
-        </section>
-      ) : null}
 
       {shouldShowUpdateStatus(updateStatus, dismissedUpdateKey) ? (
         <UpdateBanner
@@ -3181,6 +3195,9 @@ function App() {
             />
           ) : activeView === "connections" ? (
             <ExternalConnectionsPanel
+              accountId={account?.id}
+              cloudEnabled={cloudSyncEnabled}
+              refreshData={() => dataSessionRef.current?.refresh()}
               connections={externalConnections}
               googleCalendarEvents={googleCalendarEvents}
               googleCalendarMessage={googleCalendarMessage}
@@ -3393,17 +3410,48 @@ function App() {
                   </div>
 
                   <TaskSettingsGroup title="提醒与时段" summary={scheduleSummary}>
+                    <label>
+                      重复周期
+                      <select value={draftRepeat.repeatMode} onChange={(event) => updateDraftRepeatMode(event.target.value)}>
+                        {repeatModes.map((mode) => <option key={mode.value} value={mode.value}>{mode.label}</option>)}
+                      </select>
+                    </label>
+                    {isRepeatingByDate ? (
+                      <fieldset className="slot-fieldset">
+                        <legend>{draftRepeat.repeatMode === "weekly" ? "每周日期（可多选）" : "每月日期（可多选）"}</legend>
+                        <div className={`slot-options repeat-date-options is-${draftRepeat.repeatMode}`}>
+                          {repeatDateOptions.map((day, index) => (
+                            <label className="slot-option" key={day.value}>
+                              <input
+                                type="checkbox"
+                                aria-label={draftRepeat.repeatMode === "monthly" ? `每月 ${day.value} 号` : day.label}
+                                checked={draftRepeat[repeatDateField].includes(day.value)}
+                                onChange={() => toggleDraftRepeatDate(day.value)}
+                                ref={index === 0 ? (input) => input?.setCustomValidity(draftRepeat[repeatDateField].length ? "" : "请至少选择一个日期。") : undefined}
+                              />
+                              <span>{day.label}</span>
+                            </label>
+                          ))}
+                        </div>
+                        <p>{draftRepeat.repeatMode === "monthly" ? "当月没有所选日期时跳过，不会顺延。" : "仅在所选星期执行，可选择多个日期。"}</p>
+                      </fieldset>
+                    ) : null}
                     <fieldset className="slot-fieldset">
-                      <legend>每日时段</legend>
+                      <legend>{isRepeatingByDate ? "执行时段" : "每日时段"}</legend>
                       <div className="slot-options">
-                        {dailySlots.map((slot) => (
+                        {dailySlots.map((slot, index) => (
                           <label className="slot-option" key={slot.value}>
-                            <input type="checkbox" checked={selectedDraftSlots.includes(slot.value)} onChange={() => toggleDraftSlot(slot.value)} />
+                            <input
+                              type="checkbox"
+                              checked={selectedDraftSlots.includes(slot.value)}
+                              onChange={() => toggleDraftSlot(slot.value)}
+                              ref={index === 0 ? (input) => input?.setCustomValidity(isRepeatingByDate && !selectedDraftSlots.length ? "请至少选择一个执行时段。" : "") : undefined}
+                            />
                             <span>{slot.label}</span>
                           </label>
                         ))}
                       </div>
-                      <p>{selectedDraftSlots.length ? "错过时段后不会自动顺延。" : "留空即为常规计划。"}</p>
+                      <p>{selectedDraftSlots.length ? "错过时段后不会自动顺延。" : isRepeatingByDate ? "请至少选择一个执行时段。" : "留空即为常规计划。"}</p>
                     </fieldset>
                     <label>
                       提醒开始时间
@@ -3649,6 +3697,13 @@ function App() {
                 data.candidates.map((candidate) => (
                   <article className="candidate-item" key={candidate.id}>
                     <p>{candidate.text}</p>
+                    {candidate.source === "企业微信应用" ? (
+                      <span>
+                        来源：企业微信应用 · 规则分析
+                        {candidate.analysis?.owner ? " · 负责人：" + candidate.analysis.owner : ""}
+                        {candidate.analysis?.dueAt ? " · 截止：" + formatDateTime(candidate.analysis.dueAt) : ""}
+                      </span>
+                    ) : null}
                     {(candidate.attachments || [])
                       .filter((attachment) => attachment.type === "image" && attachment.path.startsWith("data:image/"))
                       .map((attachment) => (
@@ -3731,6 +3786,9 @@ function App() {
 }
 
 function ExternalConnectionsPanel({
+  accountId,
+  cloudEnabled,
+  refreshData,
   connections = [],
   googleCalendarEvents = [],
   googleCalendarMessage = "",
@@ -3757,8 +3815,11 @@ function ExternalConnectionsPanel({
 
       <section className="external-connection-notice" role="status">
         <ShieldCheck size={18} />
-        <p>当前版本只登记授权范围和撤销记录，不发起 OAuth、不读取第三方数据，也不保存 access token 或 refresh token。</p>
+        <p>企业微信和 Google Calendar 提供独立接入入口；其他来源目前仅登记授权范围。第三方凭据仅在服务端处理。</p>
       </section>
+
+      <WeComConnectionPanel key={accountId || "guest"} accountId={accountId}
+        cloudEnabled={cloudEnabled} refreshData={refreshData} />
 
       <section className="profile-card external-connection-register">
         <div>
@@ -4436,7 +4497,7 @@ function VaultItemCard({ item, onCopyValue, onDeleteItem, onEditItem, onLockItem
 function sanitizeNoteHtml(value) {
   const parser = new DOMParser();
   const document = parser.parseFromString(String(value || ""), "text/html");
-  const allowed = new Set(["P", "BR", "STRONG", "B", "EM", "I", "U", "UL", "OL", "LI", "BLOCKQUOTE", "PRE", "CODE", "H2", "H3"]);
+  const allowed = new Set(["P", "DIV", "BR", "STRONG", "B", "EM", "I", "U", "UL", "OL", "LI", "BLOCKQUOTE", "PRE", "CODE", "H2", "H3"]);
   document.body.querySelectorAll("script,style,iframe,object,embed,svg,math").forEach((element) => element.remove());
   [...document.body.querySelectorAll("*")].reverse().forEach((element) => {
     if (!allowed.has(element.tagName)) {
@@ -4491,6 +4552,18 @@ function NotebookPanel({ notes, selectedNoteId, onSelectNote, onCreateNote, onSa
     setContent(editorRef.current?.innerHTML || "");
   }
 
+  function handlePaste(event) {
+    const text = event.clipboardData?.getData("text/plain");
+    const html = event.clipboardData?.getData("text/html");
+    if (!text || html) return;
+    event.preventDefault();
+    const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r\n?|\n/g, "<br>");
+    document.execCommand("insertHTML", false, escaped);
+    setContent(editorRef.current?.innerHTML || "");
+    setStatus("");
+    setIsDirty(true);
+  }
+
   async function addAttachments() {
     const next = await onAddAttachments();
     if (next.length) {
@@ -4542,6 +4615,7 @@ function NotebookPanel({ notes, selectedNoteId, onSelectNote, onCreateNote, onSa
             aria-label="笔记内容"
             aria-multiline="true"
             ref={editorRef}
+            onPaste={handlePaste}
             onInput={(event) => { setContent(event.currentTarget.innerHTML); setStatus(""); setIsDirty(true); }}
           />
           {attachments.length ? <div className="notebook-attachments" aria-label="笔记附件">
@@ -5208,7 +5282,7 @@ function DailyProgressBadge({ progress }) {
 
   return (
     <div className={`daily-progress ${progress.isReached ? "is-complete" : ""}`}>
-      <span>今日进度</span>
+      <span>{progress.isScheduledDate === false ? "今日无安排" : "今日进度"}</span>
       <strong>
         {progress.done}/{progress.target}
       </strong>
@@ -5393,6 +5467,7 @@ function MobileTaskCard({ task, now, onAddToCalendar, onCompleteTask, onStartTas
       </button>
       <div className="mobile-task-meta">
         <span>{priority.label}</span>
+        {dailyProgress.isScheduled ? <span>{formatTaskRepeat(task)}</span> : null}
         {task.dueAt ? (
           <span>
             <CalendarClock size={14} />
@@ -5783,6 +5858,7 @@ function TaskDetailDialog({ task, now, onAddToCalendar, onClose, onCopy, onEdit,
         <div className="task-detail-meta">
           <span>{status.label}</span>
           <span>{priority.label}</span>
+          {dailyProgress.isScheduled ? <span>重复：{formatTaskRepeat(task)}</span> : null}
           {task.dueAt ? (
             <span>
               <CalendarClock size={14} />
@@ -6044,6 +6120,7 @@ function TaskRow({
         <div className="task-meta">
           <span className={`task-status-pill status-${statusTone}`}>{status.label}</span>
           <span>{priority.label}</span>
+          {isScheduledTask ? <span>{formatTaskRepeat(task)}</span> : null}
           <span>
             <CalendarClock size={14} />
             {formatDateTime(task.dueAt)}

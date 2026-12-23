@@ -433,6 +433,30 @@ export async function getGoogleCalendarStatus() {
   });
 }
 
+export async function getWeComStatus(scope) {
+  ensureCloudIntegrationAvailable();
+  const auth = requireCurrentAuth(scope);
+  return requestCloud("/api/integrations/wecom/status", {
+    authToken: auth.token,
+    cache: "no-store",
+    signal: AbortSignal.timeout(15000),
+    fallbackMessage: "读取企业微信状态失败",
+  });
+}
+
+export async function setWeComEnabled(enabled, scope) {
+  ensureCloudIntegrationAvailable();
+  const auth = requireCurrentAuth(scope);
+  return requestCloud("/api/integrations/wecom/settings", {
+    authToken: auth.token,
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+    signal: AbortSignal.timeout(15000),
+    fallbackMessage: "更新企业微信接收设置失败",
+  });
+}
+
 export async function disconnectGoogleCalendar() {
   ensureCloudIntegrationAvailable();
   return requestCloud("/api/integrations/google/disconnect", {
