@@ -4563,7 +4563,13 @@ function NotebookPanel({ notes, selectedNoteId, onSelectNote, onCreateNote, onSa
     setAttachments(normalizeAttachments(selectedNote?.attachments));
     setStatus("");
     setIsDirty(false);
-    if (editorRef.current) editorRef.current.innerHTML = sanitizeNoteHtml(selectedNote?.content || "");
+    if (editorRef.current) {
+      const nextContent = sanitizeNoteHtml(selectedNote?.content || "");
+      // Autosave updates updatedAt; keep identical DOM nodes so the caret stays put.
+      if (editorRef.current.innerHTML !== nextContent) {
+        editorRef.current.innerHTML = nextContent;
+      }
+    }
   }, [selectedNote?.id, selectedNote?.updatedAt]);
 
   function saveNote() {
