@@ -316,21 +316,23 @@ export class SherllyUserData extends DurableObject {
   }
 
   async appendExternalCandidates(payload) {
-    const { messageId, candidates, vaultCandidates } = payload || {};
+    const { messageId, candidates, vaultCandidates, provider = "wecom" } = payload || {};
+    const source = provider === "mcp" ? "Sherlly MCP" : provider === "wecom" ? "企业微信应用" : "";
     if (typeof messageId !== "string" || !messageId || messageId.length > 256 ||
+        !source ||
         !Array.isArray(candidates) || candidates.length > 20 ||
         !Array.isArray(vaultCandidates) || vaultCandidates.length > 5 ||
         [...candidates, ...vaultCandidates].some((item) =>
-          !item?.id || item.source !== "企业微信应用" || item.sourceMessageId !== messageId)) {
+          !item?.id || item.source !== source || item.sourceMessageId !== messageId)) {
       return { ok: false, code: "INVALID_EXTERNAL_CANDIDATES" };
     }
 
     // Serialize consent, hashing, receipt and snapshot writes against all RPCs.
     return this.state.blockConcurrencyWhile(async () => {
-      if (!this.getWeComStatus().enabled) return { ok: true, skipped: true };
+      if (provider === "wecom" && !this.getWeComStatus().enabled) return { ok: true, skipped: true };
       const receipt = firstRow(this.state.storage.sql.exec(
         "SELECT message_id FROM external_message_receipts WHERE provider = ? AND message_id = ?",
-        "wecom", messageId,
+        provider, messageId,
       ));
       if (receipt) return { ok: true, duplicate: true };
 
@@ -341,7 +343,7 @@ export class SherllyUserData extends DurableObject {
         ...current.data,
         candidates: [...candidates, ...current.data.candidates],
         vaultCandidates: [...vaultCandidates, ...current.data.vaultCandidates],
-      }, { revision: current.revision + 1, deviceId: "wecom-callback" }) : current;
+      }, { revision: current.revision + 1, deviceId: provider === "mcp" ? "mcp" : "wecom-callback" }) : current;
 
       this.state.storage.transactionSync(() => {
         if (hasCandidates) {
@@ -351,7 +353,7 @@ export class SherllyUserData extends DurableObject {
         const now = new Date();
         this.state.storage.sql.exec(
           "INSERT INTO external_message_receipts (provider, message_id, received_at) VALUES (?, ?, ?)",
-          "wecom", messageId, now.toISOString(),
+          provider, messageId, now.toISOString(),
         );
         this.state.storage.sql.exec(
           "DELETE FROM external_message_receipts WHERE received_at < ?",

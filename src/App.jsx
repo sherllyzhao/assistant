@@ -497,6 +497,8 @@ function App() {
   const [updateStatus, setUpdateStatus] = useState(() => normalizeUpdateStatus());
   const [dismissedUpdateKey, setDismissedUpdateKey] = useState("");
   const [isUpdateActionPending, setIsUpdateActionPending] = useState(false);
+  const [isPageRefreshing, setIsPageRefreshing] = useState(false);
+  const [pageRefreshError, setPageRefreshError] = useState("");
   const [mobileQuickText, setMobileQuickText] = useState("");
   const [mobileCaptureStatus, setMobileCaptureStatus] = useState("");
   const [isVoiceListening, setIsVoiceListening] = useState(false);
@@ -504,6 +506,7 @@ function App() {
   const [isViewTransitioning, setIsViewTransitioning] = useState(false);
   const prevActiveViewRef = useRef("tasks");
   const dataSessionRef = useRef(null);
+  const pageRefreshPendingRef = useRef(false);
   const taskSettingsRef = useRef(null);
   const followUpSettingsRef = useRef(null);
   const titleInputRef = useRef(null);
@@ -595,6 +598,27 @@ function App() {
     }).catch((error) => {
       if (dataSessionRef.current === session) handleSyncError(error);
     });
+  }
+
+  async function refreshPage() {
+    if (pageRefreshPendingRef.current) return;
+    const session = dataSessionRef.current;
+    if (!session) return;
+    pageRefreshPendingRef.current = true;
+    setIsPageRefreshing(true);
+    setPageRefreshError("");
+    try {
+      await session.persist();
+      if (dataSessionRef.current !== session) return;
+      window.location.reload();
+    } catch (error) {
+      if (dataSessionRef.current === session) {
+        setPageRefreshError(`页面未刷新：${error.message || "数据保存失败，请稍后重试"}`);
+      }
+    } finally {
+      pageRefreshPendingRef.current = false;
+      setIsPageRefreshing(false);
+    }
   }
 
   function setData(update) {
@@ -2954,6 +2978,17 @@ function App() {
           </div>
         </div>
         <div className="topbar-actions">
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={refreshPage}
+            disabled={isPageRefreshing}
+            aria-busy={isPageRefreshing}
+            title="重新加载整个页面，无需重启应用；尚未提交的表单内容会清空"
+          >
+            <RefreshCw size={17} aria-hidden="true" />
+            {isPageRefreshing ? "正在刷新…" : "刷新页面"}
+          </button>
           {account ? (
             <>
               <button className="account-chip" type="button" onClick={() => setActiveView("profile")} title="个人信息">
@@ -2987,6 +3022,10 @@ function App() {
           </button>
         </div>
       </header>
+
+      {pageRefreshError ? (
+        <p className="profile-message is-error" role="alert">{pageRefreshError}</p>
+      ) : null}
 
       {shouldShowUpdateStatus(updateStatus, dismissedUpdateKey) ? (
         <UpdateBanner

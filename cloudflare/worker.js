@@ -4,6 +4,7 @@ import {
   readWeComEnvelope, verifyWeComSignature, MAX_WECOM_CALLBACK_BYTES,
 } from "./wecom.js";
 import { createWeComCandidates } from "../src/lib/wecomMessages.js";
+import { handleMcp } from "./mcp.js";
 
 export { SherllyUserData } from "./userDataStore.js";
 
@@ -492,6 +493,23 @@ function getBearerToken(request) {
   }
 
   return "";
+}
+
+async function handleMcpRequest(request, env) {
+  const expected = String(env.SHERLLY_MCP_TOKEN || "").trim();
+  const supplied = getBearerToken(request);
+  const userId = String(env.SHERLLY_MCP_USER_ID || "").trim();
+  if (expected.length < 32 || supplied.length < 32 || !timingSafeEqualString(supplied, expected)) {
+    return new Response("Unauthorized", {
+      status: 401, headers: { "Cache-Control": "no-store", "WWW-Authenticate": 'Bearer realm="Sherlly MCP"' },
+    });
+  }
+  // The connection test is available with just the token. Writing requires an explicit account binding.
+  const append = /^[\w:.-]{1,80}$/.test(userId) ? async (payload) => {
+    await loadData(env, userId);
+    return getUserDataStoreStub(env, userId).appendExternalCandidates({ ...payload, provider: "mcp" });
+  } : null;
+  return handleMcp(request, append);
 }
 
 function getClientIp(request) {
@@ -1561,6 +1579,15 @@ async function logoutAccount(env, request) {
 async function handleRequest(request, env) {
   const url = new URL(request.url);
   const cors = getCorsHeaders(request, env);
+  if (url.pathname === "/mcp") {
+    // Unlike the desktop app, never trust opaque origins or a wildcard for MCP.
+    const origin = request.headers.get("Origin");
+    if (origin !== null && (origin === "null" || !getAllowedOrigins(env).includes(origin) || origin === "*")) {
+      return new Response(null, { status: 403 });
+    }
+    cors.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name";
+    cors.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS";
+  }
 
   if (request.method === "OPTIONS") {
     return new Response(null, {
@@ -1574,6 +1601,12 @@ async function handleRequest(request, env) {
   }
 
   enforceRateLimit(request, url);
+
+  if (url.pathname === "/mcp") {
+    const response = await handleMcpRequest(request, env);
+    for (const [name, value] of Object.entries(cors.headers)) response.headers.set(name, value);
+    return response;
+  }
 
   if (url.pathname === "/health" && request.method === "GET") {
     return jsonResponse(request, env, { ok: true, service: "sherlly-cloudflare-worker" });

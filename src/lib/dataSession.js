@@ -63,5 +63,15 @@ export function createDataSession({ load, save, display, isSame }) {
     return enqueue(flush);
   }
 
-  return { edit, refresh, close() { closed = true; } };
+  // Wait for queued writes and retry any snapshot left dirty by a failed save.
+  // Unlike refresh(), this does not fetch cloud data when nothing needs saving.
+  async function persist() {
+    do {
+      if (closed) throw new Error("数据会话已关闭，请稍后重试刷新页面");
+      await enqueue(flush);
+      if (closed) throw new Error("数据会话已关闭，请稍后重试刷新页面");
+    } while (dirty);
+  }
+
+  return { edit, refresh, persist, close() { closed = true; } };
 }
