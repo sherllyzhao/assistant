@@ -13,16 +13,28 @@ function setup(initialState) {
   const statePath = path.join(directory, "windows.json");
   if (initialState) fs.writeFileSync(statePath, JSON.stringify(initialState));
   const instances = [];
+  const cursor = { x: 0, y: 0 };
   class Window extends EventEmitter {
     constructor(options) {
       super(); this.options = options; this.destroyed = false; this.visible = false; this.top = options.alwaysOnTop;
+      this.opacity = 1; this.ignoring = false;
       this.webContents = { send: vi.fn() }; instances.push(this);
     }
     isDestroyed() { return this.destroyed; }
     isAlwaysOnTop() { return this.top; }
     setAlwaysOnTop(value) { this.top = value; }
     getNormalBounds() { const { x, y, width, height } = this.options; return { x, y, width, height }; }
-    show() { this.visible = true; }
+    getBounds() { return this.getNormalBounds(); }
+    getContentBounds() { return this.getBounds(); }
+    setBounds(bounds) { Object.assign(this.options, bounds); this.emit("resize"); }
+    getMinimumSize() { return [this.options.minWidth, this.options.minHeight]; }
+    setMinimumSize(minWidth, minHeight) { Object.assign(this.options, { minWidth, minHeight }); }
+    setOpacity(value) { this.opacity = value; }
+    setIgnoreMouseEvents(value) { this.ignoring = value; }
+    isVisible() { return this.visible; }
+    isMaximized() { return false; }
+    isFullScreen() { return false; }
+    show() { this.visible = true; this.emit("show"); }
     focus() {}
     isMinimized() { return false; }
     hide() { this.visible = false; this.emit("hide"); }
@@ -32,14 +44,15 @@ function setup(initialState) {
   const area = { x: 0, y: 0, width: 1920, height: 1080 };
   const loadRenderer = vi.fn(); const openMain = vi.fn();
   const manager = createStickyWindows({ BrowserWindow: Window,
-    screen: { getPrimaryDisplay: () => ({ workArea: area }), getDisplayMatching: () => ({ workArea: area }) },
+    screen: { getPrimaryDisplay: () => ({ workArea: area }), getDisplayMatching: () => ({ workArea: area }),
+      getCursorScreenPoint: () => cursor },
     ipcMain: { handle: (name, handler) => handlers.set(name, handler) }, statePath,
     windowOptions: { webPreferences: { contextIsolation: true, nodeIntegration: false } },
     loadRenderer, getMainWindow: () => owner, openMain, isQuitting: () => false });
   const call = (name, sender, value) => handlers.get(`sherlly:${name}`)({ sender }, value);
   const publish = (scope = "s") => call("sticky-publish", owner.webContents,
     { ready: true, scope, tasks: [{ id: "task_1" }], vaultItems: [{ id: "vault_1", encrypted: {} }], message: "" });
-  return { manager, instances, owner, call, publish, statePath, openMain, loadRenderer };
+  return { manager, instances, owner, call, publish, statePath, openMain, loadRenderer, cursor };
 }
 
 describe("sticky window bounds", () => {
@@ -50,6 +63,117 @@ describe("sticky window bounds", () => {
   it("supports negative monitor coordinates and constrains oversized windows", () => {
     const bounds = restoreBounds({ x: -9999, y: 9999, width: 9000, height: -1 }, { x: -800, y: 50, width: 800, height: 600 });
     expect(bounds).toEqual({ x: -800, y: 330, width: 800, height: 320 });
+  });
+});
+
+describe("pinned sticky display", () => {
+  function open(kind = "tasks", display = {}) {
+    vi.useFakeTimers();
+    const app = setup({ [kind]: { x: 100, y: 100, ...display } });
+    app.manager.show(kind);
+    const win = app.instances[0];
+    win.emit("ready-to-show");
+    return { ...app, win, sender: win.webContents };
+  }
+
+  it("migrates old bounds, validates IPC and persists each window's own preferences", () => {
+    const { manager, call, sender, instances, statePath, owner } = open();
+    manager.show("vault");
+    const vault = instances[1].webContents;
+    expect(call("sticky-state", sender).display).toEqual({ mode: "fade", opacity: 35 });
+    expect(call("sticky-state", vault).display).toEqual({ mode: "collapse", opacity: 35 });
+    const next = { mode: "ghost", opacity: 7, kind: "vault" };
+    expect(call("sticky-display", owner.webContents, next)).toBe(false);
+    expect(call("sticky-hold", {}, true)).toBe(false);
+    expect(call("sticky-display", sender, { mode: "unknown", opacity: 50 })).toBe(false);
+    expect(call("sticky-display", sender, { mode: "fade", opacity: NaN })).toBe(false);
+    expect(call("sticky-display", sender, next)).toBe(true);
+    expect(call("sticky-display", vault, { mode: "normal", opacity: 99 })).toBe(true);
+    const saved = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    expect(saved.tasks).toMatchObject({ mode: "ghost", opacity: 15 });
+    expect(saved.vault).toMatchObject({ mode: "normal", opacity: 90 });
+    const reopened = setup(saved); reopened.manager.show("tasks");
+    expect(reopened.call("sticky-state", reopened.instances[0].webContents).display).toEqual({ mode: "ghost", opacity: 15 });
+  });
+
+  it("waits half a second, fades over 200ms, and recovers on body hover", () => {
+    const { win, cursor } = open();
+    vi.advanceTimersByTime(500); expect(win.opacity).toBe(1);
+    vi.advanceTimersByTime(100); expect(win.opacity).toBeCloseTo(0.675);
+    vi.advanceTimersByTime(100); expect(win.opacity).toBe(0.35);
+    expect(win.ignoring).toBe(false);
+    Object.assign(cursor, { x: 130, y: 200 });
+    vi.advanceTimersByTime(250); expect(win.opacity).toBe(1);
+  });
+
+  it("leaves the ghost body click-through until the title bar is entered", () => {
+    const { win, sender, cursor, call } = open("tasks", { mode: "ghost", opacity: 24 });
+    vi.advanceTimersByTime(750);
+    Object.assign(cursor, { x: 130, y: 143 });
+    vi.advanceTimersByTime(250);
+    expect(win.ignoring).toBe(true); expect(win.opacity).toBe(0.24);
+    cursor.y = 142;
+    vi.advanceTimersByTime(25); expect(win.ignoring).toBe(false);
+    cursor.y = 200;
+    vi.advanceTimersByTime(800); expect(win.opacity).toBe(1); expect(win.ignoring).toBe(false);
+    cursor.x = 0;
+    vi.advanceTimersByTime(800); expect(win.ignoring).toBe(true);
+    call("sticky-pin", sender);
+    expect(win.ignoring).toBe(false); expect(win.opacity).toBe(1); expect(vi.getTimerCount()).toBe(0);
+    call("sticky-pin", sender);
+    vi.advanceTimersByTime(750); expect(win.ignoring).toBe(true);
+    call("sticky-display", sender, { mode: "normal", opacity: 24 });
+    expect(win.ignoring).toBe(false); expect(win.opacity).toBe(1); expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps the full height through collapse, hide, reuse, unpin and restart", () => {
+    const { win, sender, call, statePath, cursor, manager } = open("vault", { height: 472 });
+    vi.advanceTimersByTime(500);
+    expect(win.getBounds().height).toBe(43);
+    win.hide(); expect(vi.getTimerCount()).toBe(0);
+    manager.show("vault"); expect(win.getBounds().height).toBe(472);
+    vi.advanceTimersByTime(500);
+    Object.assign(cursor, { x: 120, y: 121 });
+    vi.advanceTimersByTime(50); expect(win.getBounds().height).toBe(472);
+    expect(win.getMinimumSize()[1]).toBe(320);
+    cursor.x = 0; vi.advanceTimersByTime(600);
+    expect(win.getBounds().height).toBe(43);
+    call("sticky-pin", sender); expect(win.getBounds().height).toBe(472);
+    call("sticky-pin", sender); vi.advanceTimersByTime(500);
+    win.emit("close", { preventDefault: vi.fn() });
+    const saved = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    expect(saved.vault).toMatchObject({ height: 472, mode: "collapse" });
+    const reopened = setup(saved); reopened.manager.show("vault");
+    expect(reopened.instances[0].getBounds().height).toBe(472);
+  });
+
+  it("does not rewrite saved settings when hovering repeatedly over a collapsed title", () => {
+    const { win, cursor } = open("vault", { width: 350, height: 405, alwaysOnTop: true, mode: "collapse", opacity: 35 });
+    const write = vi.spyOn(fs, "writeFileSync");
+    try {
+      vi.advanceTimersByTime(550);
+      expect(win.getBounds().height).toBe(43);
+      Object.assign(cursor, { x: 115, y: 115 });
+      vi.advanceTimersByTime(100);
+      expect(win.getBounds().height).toBe(405);
+      expect(write).not.toHaveBeenCalled();
+      win.setBounds({ height: 480 });
+      expect(write).toHaveBeenCalledTimes(1);
+    } finally { write.mockRestore(); }
+  });
+
+  it("suspends effects during input and settings, and stops polling when not visible", () => {
+    const { win, call, sender, manager } = open("tasks", { mode: "ghost" });
+    call("sticky-hold", sender, true);
+    vi.advanceTimersByTime(2000); expect(win.opacity).toBe(1); expect(win.ignoring).toBe(false);
+    call("sticky-hold", sender, false);
+    vi.advanceTimersByTime(750); expect(win.ignoring).toBe(true);
+    manager.show("tasks"); expect(win.ignoring).toBe(false);
+    call("sticky-hold", sender, true); win.emit("blur");
+    vi.advanceTimersByTime(750); expect(win.ignoring).toBe(true);
+    win.emit("minimize"); expect(vi.getTimerCount()).toBe(0);
+    win.emit("restore"); expect(win.ignoring).toBe(false);
+    win.emit("closed"); expect(vi.getTimerCount()).toBe(0);
   });
 });
 

@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, ClipboardList, Copy, LockKeyhole, Pin, PinOff, Plus, Search, ShieldCheck, X } from "lucide-react";
+import { ArrowUpRight, Check, ClipboardList, Copy, LockKeyhole, Pin, PinOff, Plus, Search, ShieldCheck, SlidersHorizontal, X } from "lucide-react";
 import { createId, formatDateTime, getPriorityMeta, getStatusMeta, getVaultCategoryMeta, normalizeVaultPlaintext } from "../lib/domain.js";
 import { decryptVaultPayload } from "../lib/vaultCrypto.js";
 
 const EMPTY = { ready: false, scope: null, tasks: [], vaultItems: [], message: "正在连接主窗口…" };
 const UNLOCK_TTL = 2 * 60 * 1000;
+const DISPLAY_MODES = {
+  normal: ["普通置顶", "保持完整显示，不改变鼠标操作。"],
+  fade: ["智能透明", "鼠标离开半秒后变淡，移入便签恢复。"],
+  ghost: ["幽灵模式", "离开后可点击下方窗口。移到标题栏，再操作便签。"],
+  collapse: ["自动收缩", "鼠标离开半秒后只留标题栏，移回标题栏展开。"],
+};
 const vaultFingerprint = (snapshot) => JSON.stringify(snapshot.vaultItems.map(({ id, encrypted }) => [id, encrypted]));
 
 export function DesktopSticky({ kind }) {
@@ -12,6 +18,8 @@ export function DesktopSticky({ kind }) {
   const isVault = kind === "vault";
   const [snapshot, setSnapshot] = useState(EMPTY);
   const [pinned, setPinned] = useState(true);
+  const [display, setDisplay] = useState(null);
+  const settings = useRef(null);
   const [title, setTitle] = useState("");
   const [query, setQuery] = useState("");
   const [password, setPassword] = useState("");
@@ -58,6 +66,7 @@ export function DesktopSticky({ kind }) {
     bridge?.getStickyState?.().then((state) => {
       if (disposed || !state) return;
       setPinned(state.alwaysOnTop);
+      setDisplay(state.display);
       if (version === events) acceptSnapshot(state.snapshot);
     }).catch(() => { if (!disposed) setStatus("连接失败，请从托盘重新打开便签"); });
     return () => {
@@ -69,6 +78,37 @@ export function DesktopSticky({ kind }) {
       timers.current.clear();
     };
   }, [bridge, acceptSnapshot, lockAll]);
+
+  useEffect(() => {
+    const panel = settings.current;
+    const syncHold = () => {
+      const editing = document.activeElement?.matches(".sticky-content input");
+      const hold = document.hasFocus() && (editing || panel.matches(":popover-open"));
+      bridge?.holdStickyDisplay?.(hold).catch(() => setStatus("无法暂停置顶效果"));
+    };
+    const dismiss = () => { panel.hidePopover(); syncHold(); };
+    panel.addEventListener("toggle", syncHold);
+    document.addEventListener("focusin", syncHold);
+    document.addEventListener("focusout", syncHold);
+    window.addEventListener("focus", syncHold);
+    window.addEventListener("blur", dismiss);
+    const stopHidden = bridge?.onWindowHidden?.(dismiss);
+    return () => {
+      panel.removeEventListener("toggle", syncHold);
+      document.removeEventListener("focusin", syncHold);
+      document.removeEventListener("focusout", syncHold);
+      window.removeEventListener("focus", syncHold);
+      window.removeEventListener("blur", dismiss);
+      stopHidden?.();
+    };
+  }, [bridge]);
+
+  async function saveDisplay(next) {
+    try {
+      if (!await bridge.setStickyDisplay(next)) throw new Error();
+      setDisplay(next);
+    } catch { setStatus("保存置顶设置失败，请重试"); }
+  }
 
   async function runCommand(command) {
     if (!bridge?.stickyCommand) throw new Error("请在桌面端使用便签");
@@ -162,6 +202,8 @@ export function DesktopSticky({ kind }) {
           <button type="button" className="sticky-icon-button" aria-label={pinned ? "取消置顶" : "置顶便签"} title={pinned ? "取消置顶" : "置顶便签"} aria-pressed={pinned}
             onClick={async () => { try { setPinned(await bridge.toggleStickyPin()); } catch { setStatus("切换置顶失败"); } }}>
             {pinned ? <Pin size={16} /> : <PinOff size={16} />}</button>
+          <button type="button" className="sticky-icon-button" aria-label="置顶设置" title="置顶设置" disabled={!display}
+            popoverTarget="sticky-settings"><SlidersHorizontal size={16} /></button>
           <button type="button" className="sticky-icon-button" aria-label="打开主窗口" title="打开主窗口" onClick={() => openMain()}><ArrowUpRight size={18} /></button>
           <button type="button" className="sticky-icon-button" aria-label="隐藏便签" title="隐藏便签，可从托盘恢复" onClick={() => {
             lockAll(); bridge?.hideSticky?.().catch(() => setStatus("隐藏便签失败"));
@@ -169,8 +211,23 @@ export function DesktopSticky({ kind }) {
         </div>
       </header>
 
+      <section ref={settings} id="sticky-settings" className="sticky-settings" popover="auto" aria-label="置顶设置">
+        <div className="sticky-settings-heading"><strong>置顶设置</strong>
+          <button type="button" className="sticky-text-button" popoverTarget="sticky-settings" popoverTargetAction="hide">完成</button>
+        </div>
+        {display && <>
+          <div className="sticky-mode-options">
+            {Object.entries(DISPLAY_MODES).map(([mode, [label]]) => <button key={mode} type="button" aria-pressed={display.mode === mode}
+              onClick={() => saveDisplay({ ...display, mode })}>{label}</button>)}
+          </div>
+          <p>{!pinned && "当前未置顶，设置将在置顶后生效。"}{DISPLAY_MODES[display.mode][1]}</p>
+          {(display.mode === "fade" || display.mode === "ghost") && <OpacitySlider opacity={display.opacity}
+            onSave={(opacity) => saveDisplay({ ...display, opacity })} />}
+        </>}
+      </section>
+
       <div className="sticky-content">
-        <div className="sticky-section-title"><span>{isVault ? "随手查，安全存" : "把要做的事留在眼前"}</span><span>{pinned ? "已置顶" : "未置顶"}</span></div>
+        <div className="sticky-section-title"><span>{isVault ? "随手查，安全存" : "把要做的事留在眼前"}</span><span>{pinned ? (DISPLAY_MODES[display?.mode]?.[0] || "已置顶") : "未置顶"}</span></div>
         {!snapshot.ready ? <div className="sticky-empty"><HeadingIcon size={28} /><p>{snapshot.message || "正在读取数据…"}</p>
           <button type="button" className="sticky-primary-button" onClick={() => openMain()}>打开主窗口</button></div> : <>
           {!isVault && <form className="sticky-add-task" onSubmit={submitTask}>
@@ -214,6 +271,16 @@ export function DesktopSticky({ kind }) {
         <button type="button" className="sticky-text-button" onClick={() => openMain()}>{isVault ? "管理速记" : "完整看板"}<ArrowUpRight size={13} /></button></footer>
     </main>
   );
+}
+
+function OpacitySlider({ opacity, onSave }) {
+  const [value, setValue] = useState(opacity);
+  // Keep the preview local while dragging; don't write the window state file on every pixel.
+  const commit = () => { if (value !== opacity) onSave(value); };
+  return <label className="sticky-opacity">离开后不透明度 <output>{value}%</output>
+    <input type="range" min="15" max="90" value={value} aria-label="离开后不透明度" aria-valuetext={`${value}%`}
+      onChange={(event) => setValue(event.target.valueAsNumber)} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
+  </label>;
 }
 
 function SecretField({ label, value, onCopy }) {

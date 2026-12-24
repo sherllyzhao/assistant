@@ -1,6 +1,10 @@
 const fs = require("node:fs");
 
 const KINDS = ["tasks", "vault"];
+const MODES = ["normal", "fade", "ghost", "collapse"];
+const TITLE_HEIGHT = 43; // DIP, same as .sticky-titlebar in styles.css
+const LEAVE_DELAY = 500;
+const FADE_DURATION = 200;
 const EMPTY = { ready: false, scope: null, tasks: [], vaultItems: [], message: "正在连接主窗口…" };
 
 function restoreBounds(saved = {}, area, index = 0) {
@@ -14,9 +18,115 @@ function restoreBounds(saved = {}, area, index = 0) {
     y: Math.round(Math.max(area.y, Math.min(y, area.y + area.height - height))) };
 }
 
+function readDisplay(kind, state) {
+  const mode = MODES.includes(state?.mode) ? state.mode : (kind === "vault" ? "collapse" : "fade");
+  const opacity = Number.isFinite(state?.opacity) ? Math.max(15, Math.min(90, Math.round(state.opacity))) : 35;
+  return { mode, opacity };
+}
+
+// The native drag region and a click-through window don't reliably deliver DOM mouse events.
+// Compare screen and window coordinates in DIP, only while an effect is active.
+function createDisplayController(win, screen, kind, state) {
+  let display = readDisplay(kind, state);
+  let timer, outsideSince, expandedHeight;
+  let held = false;
+  let ignoring = false;
+  let opacity = 1;
+  let fade = null;
+  const [minWidth, minHeight] = win.getMinimumSize();
+
+  function setCollapsed(collapsed) {
+    if (Boolean(expandedHeight) === collapsed) return;
+    const bounds = win.getBounds();
+    if (collapsed) {
+      expandedHeight = bounds.height;
+      win.setMinimumSize(minWidth, TITLE_HEIGHT);
+      win.setBounds({ ...bounds, height: TITLE_HEIGHT });
+    } else {
+      win.setBounds({ ...bounds, height: expandedHeight });
+      win.setMinimumSize(minWidth, minHeight);
+      expandedHeight = undefined;
+    }
+  }
+
+  function setIgnoring(value) {
+    if (value === ignoring) return;
+    win.setIgnoreMouseEvents(value);
+    ignoring = value;
+  }
+
+  function setOpacity(value) {
+    if (value === opacity) return;
+    win.setOpacity(value);
+    opacity = value;
+  }
+
+  function checkPointer() {
+    const now = Date.now();
+    const cursor = screen.getCursorScreenPoint();
+    const bounds = win.getContentBounds();
+    const x = cursor.x - bounds.x, y = cursor.y - bounds.y;
+    const inside = x >= 0 && x < bounds.width && y >= 0 && y < (ignoring ? TITLE_HEIGHT : bounds.height);
+    if (inside) outsideSince = undefined;
+    else outsideSince ??= now;
+    const idle = !inside && now - outsideSince >= LEAVE_DELAY;
+    setIgnoring(idle && display.mode === "ghost");
+    setCollapsed(idle && display.mode === "collapse");
+
+    const target = idle && display.mode !== "collapse" ? display.opacity / 100 : 1;
+    if (target === opacity) fade = null;
+    else {
+      if (fade?.target !== target) fade = { from: opacity, target, start: now };
+      const progress = Math.min(1, (now - fade.start) / FADE_DURATION);
+      setOpacity(progress === 1 ? target : fade.from + (target - fade.from) * progress);
+      if (progress === 1) fade = null;
+    }
+    timer = setTimeout(checkPointer, fade ? 20 : ignoring ? 25 : 50);
+    timer.unref?.();
+  }
+
+  function stop() {
+    clearTimeout(timer);
+    outsideSince = undefined;
+    fade = null;
+  }
+  function refresh() {
+    stop();
+    if (!win.isVisible() || win.isMinimized()) return;
+    setIgnoring(false);
+    setCollapsed(false);
+    setOpacity(1);
+    if (!held && win.isAlwaysOnTop() && display.mode !== "normal" && !win.isMaximized() && !win.isFullScreen()) {
+      checkPointer();
+    }
+  }
+  function hold(value) {
+    if (held === value) return;
+    held = value;
+    refresh();
+  }
+  for (const event of ["show", "restore", "maximize", "unmaximize", "enter-full-screen", "leave-full-screen"]) {
+    win.on(event, refresh);
+  }
+  win.on("blur", () => hold(false));
+  win.on("hide", stop);
+  win.on("minimize", stop);
+  win.on("closed", stop);
+  return {
+    refresh, hold,
+    get display() { return display; },
+    update(next) { display = readDisplay(kind, next); refresh(); },
+    savedBounds() {
+      const bounds = win.getNormalBounds();
+      return expandedHeight ? { ...bounds, height: expandedHeight } : bounds;
+    },
+  };
+}
+
 function createStickyWindows({ BrowserWindow, screen, ipcMain, statePath, windowOptions,
   loadRenderer, getMainWindow, openMain, isQuitting }) {
   const windows = new Map();
+  const controllers = new WeakMap();
   const pending = new Map();
   let snapshot = EMPTY;
   let nextRequest = 0;
@@ -49,9 +159,18 @@ function createStickyWindows({ BrowserWindow, screen, ipcMain, statePath, window
   }
   function persist(kind, win) {
     if (win.isDestroyed()) return;
-    saved[kind] = { ...win.getNormalBounds(), alwaysOnTop: win.isAlwaysOnTop() };
-    try { fs.writeFileSync(statePath, JSON.stringify(saved, null, 2), "utf8"); }
-    catch (error) { console.error("Failed to save sticky window bounds:", error); }
+    const controller = controllers.get(win);
+    const next = { ...controller.savedBounds(), alwaysOnTop: win.isAlwaysOnTop(), ...controller.display };
+    // Programmatic collapse and expansion emit resize without changing the saved geometry.
+    if (Object.keys(next).every((key) => saved[kind]?.[key] === next[key])) return true;
+    try {
+      fs.writeFileSync(statePath, JSON.stringify({ ...saved, [kind]: next }, null, 2), "utf8");
+      saved[kind] = next;
+      return true;
+    } catch (error) {
+      console.error("Failed to save sticky window settings:", error);
+      return false;
+    }
   }
   function show(kind) {
     if (!KINDS.includes(kind)) return false;
@@ -69,6 +188,7 @@ function createStickyWindows({ BrowserWindow, screen, ipcMain, statePath, window
         alwaysOnTop: state.alwaysOnTop !== false,
         webPreferences: { ...windowOptions.webPreferences, additionalArguments: [`--sherlly-window=${kind}`] } });
       windows.set(kind, win);
+      controllers.set(win, createDisplayController(win, screen, kind, state));
       win.once("ready-to-show", () => { win.show(); });
       win.on("move", () => persist(kind, win));
       win.on("resize", () => persist(kind, win));
@@ -83,6 +203,7 @@ function createStickyWindows({ BrowserWindow, screen, ipcMain, statePath, window
     } else {
       if (win.isMinimized()) win.restore();
       win.show();
+      controllers.get(win).refresh();
       win.focus();
     }
     return true;
@@ -102,7 +223,25 @@ function createStickyWindows({ BrowserWindow, screen, ipcMain, statePath, window
   ipcMain.handle("sherlly:sticky-state", (event) => {
     const kind = kindOf(event.sender);
     if (!kind) return null;
-    return { snapshot: project(kind), alwaysOnTop: windows.get(kind).isAlwaysOnTop() };
+    const win = windows.get(kind);
+    return { snapshot: project(kind), alwaysOnTop: win.isAlwaysOnTop(), display: controllers.get(win).display };
+  });
+  ipcMain.handle("sherlly:sticky-display", (event, next) => {
+    const kind = kindOf(event.sender);
+    const win = windows.get(kind);
+    if (!win || !MODES.includes(next?.mode) || !Number.isFinite(next.opacity)) return false;
+    const controller = controllers.get(win);
+    const previous = controller.display;
+    controller.update(next);
+    if (persist(kind, win)) return true;
+    controller.update(previous);
+    return false;
+  });
+  ipcMain.handle("sherlly:sticky-hold", (event, held) => {
+    const win = windows.get(kindOf(event.sender));
+    if (!win || typeof held !== "boolean") return false;
+    controllers.get(win).hold(held);
+    return true;
   });
   ipcMain.handle("sherlly:sticky-hide", (event) => {
     const kind = kindOf(event.sender);
@@ -114,6 +253,7 @@ function createStickyWindows({ BrowserWindow, screen, ipcMain, statePath, window
     if (!kind) return false;
     const win = windows.get(kind);
     win.setAlwaysOnTop(!win.isAlwaysOnTop());
+    controllers.get(win).refresh();
     persist(kind, win);
     return win.isAlwaysOnTop();
   });

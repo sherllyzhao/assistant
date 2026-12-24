@@ -22,6 +22,8 @@ const { createReminderStore } = require("./recurringReminders.cjs");
 const { readClipboardText } = require("./clipboardText.cjs");
 const { createStickyWindows } = require("./stickyWindows.cjs");
 const { createSecretClipboardGuard } = require("./secretClipboard.cjs");
+const { createPunchReminders } = require("./punchReminders.cjs");
+const { pathToFileURL } = require("node:url");
 
 const APP_NAME = "Sherlly Assistant";
 const APP_USER_MODEL_ID = "com.sherlly.assistant";
@@ -1014,7 +1016,8 @@ function pollClipboard({ initial = false } = {}) {
 
   lastClipboardSignature = signature;
 
-  if (initial || suppressed) {
+  // A copied HR session must never become a syncable clipboard candidate.
+  if (initial || suppressed || /\bPHPSESSID\s*=|^cookie\s*:/im.test(text)) {
     return;
   }
 
@@ -1057,6 +1060,25 @@ Menu.setApplicationMenu(null);
 app.whenReady().then(() => {
   setupAutoUpdates();
   reminderStore = createReminderStore(path.join(app.getPath("userData"), "sherlly-reminders.json"));
+  const punches = createPunchReminders({
+    file: path.join(app.getPath("userData"), "sherlly-punch-reminders.json"), safeStorage, notify,
+  });
+  const bundled = pathToFileURL(path.join(__dirname, "..", "dist", "index.html")).href;
+  const rendererOrigins = [getPreferredRendererUrl(), DEV_RENDERER_URL].filter(Boolean).map(url => new URL(url).origin);
+  ipcMain.handle("sherlly:punch-reminders", (event, action, draft) => {
+    const frame = event.senderFrame;
+    if (!frame || event.sender !== mainWindow?.webContents || frame !== event.sender.mainFrame
+      || !(frame.url.split(/[?#]/)[0] === bundled || rendererOrigins.includes(new URL(frame.url).origin))) {
+      throw new Error("Unauthorized sender");
+    }
+    switch (action) {
+      case "state": return punches.snapshot();
+      case "save": return punches.save(draft);
+      case "refresh": return punches.refresh();
+      case "clear": return punches.clear();
+      default: throw new Error("Unknown punch action");
+    }
+  });
 
   ipcMain.handle("sherlly:load-data", () => readDataFile());
   ipcMain.handle("sherlly:list-reminders", () => reminderStore.list());
@@ -1119,6 +1141,9 @@ app.whenReady().then(() => {
   registerShortcuts();
   checkRecurringReminders();
   reminderCheckTimer = setInterval(checkRecurringReminders, 1000);
+  punches.tick();
+  const punchTimer = setInterval(punches.tick, 15_000);
+  app.once("will-quit", () => clearInterval(punchTimer));
 
   if (app.isPackaged) {
     setTimeout(() => {

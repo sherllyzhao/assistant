@@ -780,6 +780,42 @@ button:disabled {
   gap: 16px;
 }
 
+.punch-panel { gap: 12px; }
+.punch-bar, .punch-actions, .punch-slot, .punch-slot span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.punch-bar { justify-content: space-between; }
+.punch-actions { justify-content: flex-end; }
+.punch-count {
+  margin-left: 6px;
+  color: var(--accent-strong);
+  font-size: 14px;
+}
+.punch-slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 8px;
+}
+.punch-slot {
+  padding: 12px;
+  background: var(--surface-muted);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  font-weight: 600;
+}
+.punch-slot time { font-variant-numeric: tabular-nums; }
+.punch-slot span:last-child {
+  gap: 4px;
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 12px;
+}
+.punch-slot span.is-punched { color: var(--success); }
+.punch-cookie { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+
 .reminders-runtime-note {
   padding: 5px 10px;
   color: var(--accent-strong);
@@ -5027,6 +5063,30 @@ body.desktop-sticky-page {
 }
 .sticky-icon-button:hover:not(:disabled) { background: #ffffff10; }
 .sticky-titlebar .sticky-icon-button:hover { background: #00000012; }
+.sticky-settings {
+  inset: 49px 8px auto auto;
+  margin: 0;
+  width: min(284px, 100% - 16px);
+  padding: 12px 14px;
+  border: 1px solid #50535e;
+  border-radius: 10px;
+  color: #eff0f4;
+  background: #292c34;
+  box-shadow: 0 8px 24px #0006;
+}
+.sticky-settings-heading { display: flex; align-items: center; justify-content: space-between; }
+.sticky-mode-options { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 9px; }
+.sticky-mode-options button { padding: 6px; border: 0; border-radius: 5px; background: #ffffff0d; color: inherit; }
+.sticky-mode-options button:hover { background: #ffffff1a; }
+.sticky-mode-options button[aria-pressed="true"] { background: var(--sticky-accent); color: var(--sticky-title-ink); }
+.sticky-settings p { margin: 9px 0 0; color: #c4c7d0; font-size: 12px; line-height: 1.6; }
+.sticky-opacity { display: block; margin-top: 10px; font-size: 12px; }
+.sticky-opacity output { float: right; color: var(--sticky-accent); font-variant-numeric: tabular-nums; }
+.desktop-sticky .sticky-opacity input { display: block; margin: 4px 0 0; accent-color: var(--sticky-accent); cursor: pointer; }
+/* The native window shrinks to the 43 DIP title bar. Keep hidden controls out of the tab order. */
+@media (max-height: 60px) {
+  .desktop-sticky .sticky-content, .desktop-sticky .sticky-footer { display: none; }
+}
 .sticky-content { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 14px 13px 0; gap: 11px; }
 .sticky-section-title { flex-shrink: 0; justify-content: space-between; color: #b6b9c3; font-size: 11px; }
 .sticky-section-title > span:last-child { color: var(--sticky-accent); font-size: 10px; }

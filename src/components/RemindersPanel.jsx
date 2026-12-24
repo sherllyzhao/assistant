@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { BellRing, Pencil, Plus, Save, Trash2, X } from "lucide-react";
+import { PunchReminders } from "./PunchReminders.jsx";
 
 const weekDays = [
   { value: 1, label: "一" },
@@ -86,6 +87,8 @@ export function RemindersPanel({ error: runtimeError = "", onDelete, onSave, rem
         <span className="reminders-runtime-note">关闭窗口后转入托盘；退出 Sherlly 后暂停</span>
       </div>
       {error || runtimeError ? <p className="sync-error-banner" role="alert">{error || runtimeError}</p> : null}
+
+      {window.sherlly?.punchReminders && <PunchReminders api={window.sherlly.punchReminders} weekDays={weekDays} />}
 
       <form className="reminder-editor" onSubmit={submitReminder}>
         <div className="reminder-editor-fields">
