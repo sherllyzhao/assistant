@@ -18,6 +18,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createHash, randomBytes } = require("node:crypto");
 const { createReminderStore } = require("./recurringReminders.cjs");
+const { readClipboardText } = require("./clipboardText.cjs");
 
 const APP_NAME = "Sherlly Assistant";
 const APP_USER_MODEL_ID = "com.sherlly.assistant";
@@ -978,7 +979,7 @@ function computeClipboardSignature(text, pngBuffer) {
 
 function pollClipboard({ initial = false } = {}) {
   const suppressed = Date.now() < clipboardSuppressUntil;
-  const text = String(clipboard.readText() || "").trim();
+  const text = readClipboardText(clipboard);
   const { image, pngBuffer } = readClipboardImagePng();
 
   if (!text && !pngBuffer) {

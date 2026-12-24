@@ -15,6 +15,7 @@ debug.log
 /.expo/
 mobile/.expo/
 tests/*
+!tests/clipboardText.test.js
 !tests/wecomIntegration.test.js
 !tests/mcpIntegration.test.js
 /.codex-worktrees

@@ -6,6 +6,7 @@ import {
   createTombstone,
   getEmbeddedImageUsage,
   mergeSyncData,
+  missingSyncRecords,
   normalizeSyncData,
   parseSyncSnapshot,
   validateEmbeddedImageLimits,
@@ -38,6 +39,30 @@ describe("syncModel", () => {
     expect(merged.tombstones).toHaveLength(1);
   });
 
+  it("clears an older tombstone when a newer entity update wins", () => {
+    const merged = mergeSyncData(
+      {
+        tasks: [{ id: "task-1", title: "删除前", updatedAt: "2026-07-16T01:00:00.000Z" }],
+        tombstones: [createTombstone("tasks", "task-1", "device-a", new Date("2026-07-16T02:00:00.000Z"))],
+      },
+      { tasks: [{ id: "task-1", title: "恢复后的更新", updatedAt: "2026-07-16T03:00:00.000Z" }] },
+    );
+
+    expect(merged.tasks).toEqual([{ id: "task-1", title: "恢复后的更新", updatedAt: "2026-07-16T03:00:00.000Z" }]);
+    expect(merged.tombstones).toEqual([]);
+  });
+
+  it("keeps a deletion tombstone so a deletion-only snapshot remains syncable", () => {
+    const current = normalizeSyncData({ tasks: [{ id: "task-1", updatedAt: "2026-07-16T01:00:00.000Z" }] });
+    const next = mergeSyncData(current, {
+      tasks: [],
+      tombstones: [createTombstone("tasks", "task-1", "device-a", new Date("2026-07-16T02:00:00.000Z"))],
+    });
+
+    expect(next.tasks).toEqual([]);
+    expect(next.tombstones).toHaveLength(1);
+    expect(missingSyncRecords(current, next)).toEqual([]);
+  });
   it("keeps only the latest logs after normalization and multi-device merges", () => {
     const logs = Array.from({ length: 25 }, (_, index) => ({
       id: `log-${index + 1}`,

@@ -181,18 +181,28 @@ export function mergeSyncData(cloudData, localData) {
   const cloud = normalizeSyncData(cloudData);
   const local = normalizeSyncData(localData);
   const tombstones = normalizeTombstones([...cloud.tombstones, ...local.tombstones]);
+  const mergedCollections = Object.fromEntries(entityCollections.map((collection) => [
+    collection,
+    mergeCollection(collection, cloud[collection], local[collection], tombstones),
+  ]));
+  const activeTombstones = tombstones.filter((tombstone) => {
+    const item = mergedCollections[tombstone.entityType]?.find(({ id }) => id === tombstone.entityId);
+    if (!item) return true;
+
+    const itemTime = normalizeTimestamp(item.updatedAt || item.createdAt || item.detectedAt);
+    return normalizeTimestamp(tombstone.deletedAt) >= itemTime;
+  });
   const merged = {
     settings: {
       ...cloud.settings,
       ...local.settings,
     },
-    tombstones,
+    tombstones: activeTombstones,
   };
 
   for (const collection of entityCollections) {
-    merged[collection] = mergeCollection(collection, cloud[collection], local[collection], tombstones);
+    merged[collection] = mergedCollections[collection];
   }
-
   return normalizeSyncData(merged);
 }
 
