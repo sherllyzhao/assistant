@@ -38,7 +38,7 @@ function normalizeReminderDefinition(draft, existing = null) {
     time,
     days: [...days].sort((left, right) => left - right),
     enabled,
-    repeatEnabled: true,
+    repeatEnabled: draft.repeatEnabled !== false,
     repeatMinutes: 5,
     completedDate: /^\d{4}-\d{2}-\d{2}$/.test(String(draft.completedDate || "")) ? String(draft.completedDate) : "",
   };
@@ -106,7 +106,7 @@ function createReminderStore(filePath) {
           return { ...item, lastOccurrence: occurrence, nextRepeatAt: timestamp + 5 * 60000 };
         }
 
-        if (item.lastOccurrence === occurrence && item.nextRepeatAt && timestamp >= item.nextRepeatAt) {
+        if (item.repeatEnabled !== false && item.lastOccurrence === occurrence && item.nextRepeatAt && timestamp >= item.nextRepeatAt) {
           due.push(item);
           const elapsedIntervals = Math.floor((timestamp - item.nextRepeatAt) / (5 * 60000)) + 1;
           return { ...item, nextRepeatAt: item.nextRepeatAt + elapsedIntervals * 5 * 60000 };

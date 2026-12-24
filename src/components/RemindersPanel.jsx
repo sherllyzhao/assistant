@@ -12,7 +12,7 @@ const weekDays = [
 ];
 
 function createEmptyDraft() {
-  return { title: "", time: "09:00", days: [0, 1, 2, 3, 4, 5, 6] };
+  return { title: "", time: "09:00", days: [0, 1, 2, 3, 4, 5, 6], repeatEnabled: true };
 }
 
 function getLocalDateKey(date = new Date()) {
@@ -59,7 +59,12 @@ export function RemindersPanel({ error: runtimeError = "", onDelete, onSave, rem
 
   function editReminder(reminder) {
     setEditingId(reminder.id);
-    setDraft({ title: reminder.title || "", time: reminder.time || "09:00", days: Array.isArray(reminder.days) ? reminder.days : [0, 1, 2, 3, 4, 5, 6] });
+    setDraft({
+      title: reminder.title || "",
+      time: reminder.time || "09:00",
+      days: Array.isArray(reminder.days) ? reminder.days : [0, 1, 2, 3, 4, 5, 6],
+      repeatEnabled: reminder.repeatEnabled !== false,
+    });
   }
 
   function toggleDay(day) {
@@ -103,7 +108,17 @@ export function RemindersPanel({ error: runtimeError = "", onDelete, onSave, rem
             ))}
           </div>
         </fieldset>
-        <p className="reminders-repeat-note">勾选“已完成”后会持续停止提醒，取消勾选后恢复；未完成时每 5 分钟提醒一次。</p>
+        <div className="reminder-repeat-settings">
+          <label className="reminder-repeat-control">
+            <input aria-describedby="reminder-repeat-description" checked={draft.repeatEnabled} disabled={busy} onChange={(event) => setDraft((current) => ({ ...current, repeatEnabled: event.target.checked }))} role="switch" type="checkbox" />
+            <span>持续重复提醒</span>
+          </label>
+          <p className="reminders-repeat-note" id="reminder-repeat-description">
+            {draft.repeatEnabled
+              ? "到点后每 5 分钟提醒一次，勾选“已完成”后停止；取消勾选可恢复。"
+              : "每个选定日期到点提醒一次，不再重复催办；勾选“已完成”后停止提醒。"}
+          </p>
+        </div>
         <div className="reminder-editor-actions">
           {editingId ? <button className="secondary-button" onClick={resetDraft} type="button"><X size={16} />取消编辑</button> : null}
           <button className="primary-button" disabled={busy || !draft.title.trim() || !draft.time || draft.days.length === 0} type="submit">
@@ -124,14 +139,20 @@ export function RemindersPanel({ error: runtimeError = "", onDelete, onSave, rem
             <time className="reminder-time">{reminder.time}</time>
             <div className="reminder-row-copy">
               <strong>{reminder.title}</strong>
-              <span>{formatDays(reminder.days)} · 每 5 分钟提醒，完成后停止</span>
+              <span>{formatDays(reminder.days)} · {reminder.repeatEnabled === false ? "到点提醒一次" : "每 5 分钟提醒，完成后停止"}</span>
             </div>
-            <label className={`reminder-complete-control ${reminder.completedDate ? "is-complete" : ""}`}>
-              <input aria-label={`${reminder.title} 已完成`} checked={Boolean(reminder.completedDate)} disabled={busy || reminder.enabled === false} onChange={(event) => updateReminders(() => onSave({ ...reminder, completedDate: event.target.checked ? getLocalDateKey() : "" }))} type="checkbox" />
-              <span>已完成</span>
-            </label>
-            <button className="icon-button" disabled={busy} onClick={() => editReminder(reminder)} title="编辑提醒" type="button"><Pencil size={16} /></button>
-            <button className="icon-button danger" disabled={busy} onClick={() => updateReminders(() => onDelete(reminder.id), () => {
+            <div className="reminder-row-controls">
+              <label className="reminder-repeat-control">
+                <input aria-label={`${reminder.title} 持续重复提醒`} checked={reminder.repeatEnabled !== false} disabled={busy} onChange={(event) => updateReminders(() => onSave({ ...reminder, repeatEnabled: event.target.checked }))} role="switch" type="checkbox" />
+                <span>持续提醒</span>
+              </label>
+              <label className={`reminder-complete-control ${reminder.completedDate ? "is-complete" : ""}`}>
+                <input aria-label={`${reminder.title} 已完成`} checked={Boolean(reminder.completedDate)} disabled={busy || reminder.enabled === false} onChange={(event) => updateReminders(() => onSave({ ...reminder, completedDate: event.target.checked ? getLocalDateKey() : "" }))} type="checkbox" />
+                <span>已完成</span>
+              </label>
+            </div>
+            <button className="icon-button reminder-edit-button" disabled={busy} onClick={() => editReminder(reminder)} title="编辑提醒" type="button"><Pencil size={16} /></button>
+            <button className="icon-button danger reminder-delete-button" disabled={busy} onClick={() => updateReminders(() => onDelete(reminder.id), () => {
               if (editingId === reminder.id) resetDraft();
             })} title="删除提醒" type="button"><Trash2 size={16} /></button>
           </article>

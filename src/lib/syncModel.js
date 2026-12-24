@@ -78,7 +78,7 @@ export function normalizeReminderDefinitions(value) {
       time,
       days,
       enabled: item?.enabled !== false,
-      repeatEnabled: true,
+      repeatEnabled: item?.repeatEnabled !== false,
       repeatMinutes: 5,
       completedDate: /^\d{4}-\d{2}-\d{2}$/.test(String(item?.completedDate || "")) ? String(item.completedDate) : "",
       ...(createdAt ? { createdAt } : {}),

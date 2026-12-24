@@ -57,7 +57,7 @@ function checkBrowserReminders() {
     if (reminder.lastOccurrence !== occurrence) {
       due = true;
       next = { ...reminder, lastOccurrence: occurrence, nextRepeatAt: now.getTime() + 5 * 60000 };
-    } else if (reminder.lastOccurrence === occurrence && reminder.nextRepeatAt && now.getTime() >= reminder.nextRepeatAt) {
+    } else if (reminder.repeatEnabled !== false && reminder.lastOccurrence === occurrence && reminder.nextRepeatAt && now.getTime() >= reminder.nextRepeatAt) {
       due = true;
       const elapsedIntervals = Math.floor((now.getTime() - reminder.nextRepeatAt) / (5 * 60000)) + 1;
       next = { ...reminder, nextRepeatAt: reminder.nextRepeatAt + elapsedIntervals * 5 * 60000 };

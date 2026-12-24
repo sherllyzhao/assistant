@@ -21,7 +21,7 @@ describe("reminder runtime adapter", () => {
     expect(syncReminders).toHaveBeenCalledTimes(2);
   });
 
-  it("passes stable cloud IDs through the legacy Electron bridge", async () => {
+  it.each([true, false])("passes stable cloud IDs and repeatEnabled=%s through the legacy Electron bridge", async (repeatEnabled) => {
     const electronApi = {
       listReminders: vi.fn().mockResolvedValue([]),
       saveReminder: vi.fn().mockResolvedValue([reminder]),
@@ -29,9 +29,9 @@ describe("reminder runtime adapter", () => {
     };
     const runtime = getReminderRuntime(electronApi);
 
-    await runtime.syncReminders([reminder]);
+    await runtime.syncReminders([{ ...reminder, repeatEnabled }]);
 
-    expect(electronApi.saveReminder).toHaveBeenCalledWith({ ...reminder, repeatEnabled: true, repeatMinutes: 5, completedDate: "" });
+    expect(electronApi.saveReminder).toHaveBeenCalledWith({ ...reminder, repeatEnabled, repeatMinutes: 5, completedDate: "" });
     expect(electronApi.deleteReminder).not.toHaveBeenCalled();
   });
 });

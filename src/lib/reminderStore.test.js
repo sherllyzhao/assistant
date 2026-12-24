@@ -112,6 +112,50 @@ describe.each(["desktop", "browser"])("%s recurring reminders", (platform) => {
     expect(driver.notifications).toHaveLength(2);
   });
 
+  it("notifies only once per selected day with repeat disabled, including after sync and restart", async () => {
+    const definition = reminder({ repeatEnabled: false });
+    const driver = await createDriver(platform, definition, at(23, 8, 39));
+    expect(driver.notifications).toEqual(["打卡-早"]);
+    expect(driver.read().repeatEnabled).toBe(false);
+    driver.check(at(23, 8, 44));
+    await driver.sync(definition);
+    await driver.reload(at(23, 9, 0));
+    driver.check(at(23, 23, 59));
+    expect(driver.notifications).toHaveLength(1);
+    driver.check(at(24, 8, 39));
+    driver.check(at(24, 8, 44));
+    expect(driver.notifications).toHaveLength(2);
+    expect(driver.read().repeatEnabled).toBe(false);
+  });
+
+  it("stops repeat notifications when switched off and resumes when switched back on", async () => {
+    const driver = await createDriver(platform, reminder(), at(23, 8, 39));
+    await driver.sync(reminder({ repeatEnabled: false }));
+    driver.check(at(23, 8, 44));
+    driver.check(at(23, 8, 49));
+    expect(driver.notifications).toHaveLength(1);
+    await driver.sync(reminder({ repeatEnabled: true }));
+    driver.check(at(23, 8, 49));
+    expect(driver.notifications).toHaveLength(2);
+    driver.check(at(23, 8, 49, 1));
+    expect(driver.notifications).toHaveLength(2);
+    driver.check(at(23, 8, 54));
+    expect(driver.notifications).toHaveLength(3);
+  });
+
+  it("does not undo completion when the repeat switch changes", async () => {
+    const completed = reminder({ completedDate: "2026-12-23", repeatEnabled: false });
+    const driver = await createDriver(platform, completed, at(23, 8, 39));
+    await driver.sync({ ...completed, repeatEnabled: true });
+    driver.check(at(23, 8, 44));
+    expect(driver.notifications).toEqual([]);
+    expect(driver.read().completedDate).toBe("2026-12-23");
+    await driver.sync(reminder({ repeatEnabled: true }));
+    driver.check(at(23, 8, 45));
+    driver.check(at(23, 8, 50));
+    expect(driver.notifications).toHaveLength(2);
+  });
+
   it("waits until the scheduled time", async () => {
     const driver = await createDriver(platform, reminder(), at(23, 8, 38, 59));
     expect(driver.notifications).toEqual([]);

@@ -851,6 +851,74 @@ button:disabled {
   color: white;
 }
 
+.reminder-repeat-settings {
+  display: grid;
+  gap: 8px;
+}
+
+.reminder-repeat-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  color: var(--ink);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.reminder-repeat-control input {
+  position: relative;
+  flex-shrink: 0;
+  width: 34px;
+  height: 20px;
+  min-height: 20px;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.reminder-repeat-control input::before {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  content: "";
+  background: var(--muted);
+  border-radius: 50%;
+}
+
+.reminder-repeat-control input:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.reminder-repeat-control input:checked::before {
+  background: white;
+  transform: translateX(14px);
+}
+
+.reminder-repeat-control input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.reminder-repeat-control input:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.reminder-row-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .reminders-repeat-note {
   margin: 0;
   color: var(--muted);
@@ -3027,9 +3095,9 @@ textarea:focus {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-.reminder-row {
-  grid-template-columns: 38px 64px minmax(0, 1fr) 38px 38px;
-}
+  .reminder-row {
+    grid-template-columns: 38px 64px minmax(0, 1fr) auto 38px 38px;
+  }
 }
 
 @media (max-width: 760px) {
@@ -3294,9 +3362,23 @@ textarea:focus {
   }
 
   .reminder-row {
-    grid-template-columns: 32px 58px minmax(0, 1fr) auto 34px 34px;
-    gap: 6px;
+    grid-template-columns: 32px 58px minmax(0, 1fr) 34px 34px;
+    grid-template-areas:
+      "enabled time copy edit delete"
+      ". controls controls controls controls";
+    gap: 8px 6px;
     padding: 8px;
+  }
+
+  .reminder-row .reminder-enable-control { grid-area: enabled; }
+  .reminder-row .reminder-time { grid-area: time; }
+  .reminder-row-copy { grid-area: copy; }
+  .reminder-edit-button { grid-area: edit; }
+  .reminder-delete-button { grid-area: delete; }
+
+  .reminder-row-controls {
+    grid-area: controls;
+    flex-wrap: wrap;
   }
 
   .reminder-row .icon-button {

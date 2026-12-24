@@ -701,7 +701,7 @@ function App() {
         time: String(draft?.time || ""),
         days: [...new Set(Array.isArray(draft?.days) ? draft.days : [])].sort((left, right) => left - right),
         enabled: draft?.enabled !== false,
-        repeatEnabled: true,
+        repeatEnabled: typeof draft?.repeatEnabled === "boolean" ? draft.repeatEnabled : existing?.repeatEnabled !== false,
         repeatMinutes: 5,
         completedDate: typeof draft?.completedDate === "string" ? draft.completedDate : existing?.completedDate || "",
         createdAt: existing?.createdAt || now,

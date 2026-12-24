@@ -110,7 +110,7 @@ describe("syncModel", () => {
     expect(merged.reminders).toEqual([]);
   });
 
-  it("preserves the daily completion date and fixes reminders to five-minute repeats", () => {
+  it("preserves completion and defaults legacy reminders to five-minute repeats", () => {
     const reminder = { id: "daily", title: "打卡", time: "09:00", days: [1], enabled: true, completedDate: "2026-12-07" };
     expect(normalizeSyncData({ reminders: [reminder] }).reminders[0]).toMatchObject({
       completedDate: "2026-12-07", repeatEnabled: true, repeatMinutes: 5,
@@ -121,7 +121,17 @@ describe("syncModel", () => {
   it("preserves recurring notification settings in synced reminders", () => {
     const reminder = { id: "repeat", title: "喝水", time: "09:00", days: [1], enabled: true, repeatEnabled: true, repeatMinutes: 10 };
     expect(normalizeSyncData({ reminders: [reminder] }).reminders[0]).toMatchObject({ ...reminder, repeatMinutes: 5 });
-    expect(normalizeSyncData({ reminders: [{ ...reminder, repeatEnabled: false, repeatMinutes: 100 }] }).reminders[0]).toMatchObject({ repeatEnabled: true, repeatMinutes: 5 });
+    expect(normalizeSyncData({ reminders: [{ ...reminder, repeatEnabled: false, repeatMinutes: 100 }] }).reminders[0]).toMatchObject({ repeatEnabled: false, repeatMinutes: 5 });
+  });
+
+  it("preserves a disabled repeat setting when merging a newer reminder", () => {
+    const reminder = { id: "repeat", title: "喝水", time: "09:00", days: [1], enabled: true };
+    const merged = mergeSyncData(
+      { reminders: [{ ...reminder, repeatEnabled: true, updatedAt: "2026-12-23T01:00:00.000Z" }] },
+      { reminders: [{ ...reminder, repeatEnabled: false, completedDate: "2026-12-23", updatedAt: "2026-12-23T02:00:00.000Z" }] },
+    );
+
+    expect(merged.reminders[0]).toMatchObject({ repeatEnabled: false, completedDate: "2026-12-23" });
   });
 
   it("merges notes as synced entities and honors note tombstones", () => {
