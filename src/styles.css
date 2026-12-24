@@ -4878,3 +4878,125 @@ textarea:focus {
   .notebook-editor-heading { align-items: flex-start; flex-direction: column; }
   .notebook-actions { align-self: flex-end; }
 }
+
+
+/* Desktop sticky windows: independent surfaces, no change to the full application's theme. */
+body.desktop-sticky-page {
+  min-width: 0;
+  margin: 0;
+  background: #202228;
+  color: #eff0f4;
+  color-scheme: dark;
+  overflow: hidden;
+}
+.desktop-sticky-page #root { height: 100dvh; }
+.desktop-sticky {
+  --sticky-accent: #f2d479;
+  --sticky-title-ink: #3d3420;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  background: #202228;
+  font-size: 13px;
+}
+.desktop-sticky.sticky-vault { --sticky-accent: #a9d2ef; --sticky-title-ink: #203d53; }
+.sticky-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 43px;
+  gap: 8px;
+  padding: 0 9px 0 14px;
+  background: var(--sticky-accent);
+  color: var(--sticky-title-ink);
+  -webkit-app-region: drag;
+  app-region: drag;
+  user-select: none;
+}
+.sticky-heading, .sticky-window-actions, .sticky-section-title, .sticky-vault-heading,
+.sticky-search, .sticky-unlock-form, .sticky-add-task, .sticky-footer, .sticky-secret-field {
+  display: flex;
+  align-items: center;
+}
+.sticky-heading { min-width: 0; gap: 7px; }
+.sticky-heading h1 { margin: 0; font-size: 13px; font-weight: 650; white-space: nowrap; }
+.sticky-count { padding: 0 6px; border-radius: 4px; background: #00000013; font-size: 11px; }
+.sticky-window-actions { gap: 2px; }
+.desktop-sticky button, .desktop-sticky input { -webkit-app-region: no-drag; app-region: no-drag; }
+.desktop-sticky button { font: inherit; }
+.desktop-sticky button:focus-visible, .desktop-sticky input:focus-visible {
+  outline: 2px solid var(--sticky-accent);
+  outline-offset: 2px;
+}
+.sticky-titlebar button:focus-visible { outline-color: var(--sticky-title-ink); outline-offset: -2px; }
+.desktop-sticky .sticky-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 29px;
+  width: 29px;
+  height: 29px;
+  padding: 0;
+  color: inherit;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+}
+.sticky-icon-button:hover:not(:disabled) { background: #ffffff10; }
+.sticky-titlebar .sticky-icon-button:hover { background: #00000012; }
+.sticky-content { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 14px 13px 0; gap: 11px; }
+.sticky-section-title { flex-shrink: 0; justify-content: space-between; color: #b6b9c3; font-size: 11px; }
+.sticky-section-title > span:last-child { color: var(--sticky-accent); font-size: 10px; }
+.sticky-add-task, .sticky-unlock-form {
+  flex-shrink: 0;
+  gap: 7px;
+  min-height: 39px;
+  padding: 3px 5px 3px 10px;
+  border: 1px solid #50535e;
+  border-radius: 7px;
+  color: var(--sticky-accent);
+  background: #292c34;
+}
+.desktop-sticky input {
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  padding: 4px 0;
+  color: #eff0f4;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12px;
+}
+.desktop-sticky input::placeholder { color: #b0b4c0; opacity: 1; }
+.sticky-search { flex-shrink: 0; gap: 7px; color: #b0b4c0; padding: 0 3px; }
+.sticky-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 3px 14px 0; scrollbar-width: thin; scrollbar-color: #555965 transparent; }
+.sticky-task-card { display: flex; align-items: flex-start; gap: 10px; padding: 12px 0; border-bottom: 1px solid #ffffff0e; }
+.sticky-complete { display: flex; align-items: center; justify-content: center; flex: 0 0 17px; height: 17px; margin-top: 3px; border: 1px solid #858a98; border-radius: 50%; padding: 0; background: transparent; color: transparent; }
+.sticky-complete:hover:not(:disabled) { color: #202228; border-color: var(--sticky-accent); background: var(--sticky-accent); }
+.sticky-task-detail { display: flex; flex-direction: column; gap: 7px; min-width: 0; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; }
+.sticky-item-title { overflow-wrap: anywhere; line-height: 1.65; font-size: 13px; }
+.sticky-task-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: #b0b4c0; font-size: 10px; }
+.sticky-priority { border-radius: 3px; padding: 1px 5px; color: #d8dbe2; background: #ffffff0c; }
+.sticky-priority.priority-high, .sticky-priority.priority-urgent { color: #ffd7b5; background: #69432d; }
+.sticky-vault-card { margin: 0 0 9px; padding: 11px; border: 1px solid #ffffff0e; border-radius: 7px; background: #282b33; }
+.sticky-vault-heading { gap: 9px; }
+.sticky-vault-heading > div { flex: 1; min-width: 0; }
+.sticky-vault-heading h2 { margin: 0 0 3px; overflow-wrap: anywhere; font-size: 12px; font-weight: 550; }
+.sticky-vault-heading > div > span { color: #b0b4c0; font-size: 10px; }
+.sticky-vault-icon { display: flex; color: var(--sticky-accent); }
+.desktop-sticky .sticky-text-button { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; padding: 3px 0; border: 0; background: transparent; color: var(--sticky-accent); font-size: 11px; }
+.sticky-masked { display: flex; justify-content: space-between; gap: 5px; margin-top: 11px; color: #afb3bf; font-size: 10px; overflow-wrap: anywhere; }
+.sticky-masked > span { letter-spacing: 2px; }
+.sticky-secret-fields { display: grid; gap: 6px; margin-top: 10px; }
+.sticky-secret-field { align-items: flex-start; gap: 6px; color: #b0b4c0; font-size: 11px; }
+.sticky-secret-field > span:first-child { flex: 0 0 25px; padding-top: 5px; }
+.sticky-secret-value { flex: 1; min-width: 0; padding-top: 5px; color: #eff0f4; overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
+.sticky-secret-account > span { color: #b0b4c0; font-size: 10px; }
+.sticky-footer { gap: 8px; flex-shrink: 0; justify-content: space-between; min-height: 37px; padding: 8px 13px; border-top: 1px solid #ffffff0e; }
+.sticky-status { min-width: 0; color: #b0b4c0; font-size: 10px; overflow-wrap: anywhere; }
+.sticky-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; flex: 1; min-height: 130px; padding: 20px 10px; color: #b0b4c0; text-align: center; }
+.sticky-empty > svg { opacity: 0.65; color: var(--sticky-accent); }
+.sticky-empty p { margin: 0; font-size: 12px; }
+.desktop-sticky .sticky-primary-button { padding: 7px 12px; border: 0; border-radius: 5px; background: var(--sticky-accent); color: var(--sticky-title-ink); }

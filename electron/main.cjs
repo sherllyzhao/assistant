@@ -11,6 +11,7 @@ const {
   nativeImage,
   shell,
   safeStorage,
+  screen,
 } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const childProcess = require("node:child_process");
@@ -19,6 +20,8 @@ const path = require("node:path");
 const { createHash, randomBytes } = require("node:crypto");
 const { createReminderStore } = require("./recurringReminders.cjs");
 const { readClipboardText } = require("./clipboardText.cjs");
+const { createStickyWindows } = require("./stickyWindows.cjs");
+const { createSecretClipboardGuard } = require("./secretClipboard.cjs");
 
 const APP_NAME = "Sherlly Assistant";
 const APP_USER_MODEL_ID = "com.sherlly.assistant";
@@ -35,6 +38,7 @@ const APP_WINDOW_ICON_PATH = path.join(__dirname, "..", "assets", "sherlly-icon.
 const MAX_SYNC_LOGS = 20;
 
 let mainWindow = null;
+let stickyWindows = null;
 let tray = null;
 let trayImages = null;
 let trayFlashTimer = null;
@@ -71,6 +75,7 @@ const CLIPBOARD_POLL_INTERVAL_MS = 1500;
 const CLIPBOARD_SUPPRESS_DURATION_MS = 3000;
 const CLIPBOARD_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
 let clipboardPollTimer = null;
+const secretClipboardGuard = createSecretClipboardGuard({ clipboard, suppress: suppressClipboardCapture });
 let lastClipboardSignature = "";
 let clipboardSuppressUntil = 0;
 
@@ -652,33 +657,18 @@ function startTrayFlash() {
   }, 350);
 }
 
-function createWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 840,
-    minWidth: 1040,
-    minHeight: 680,
-    title: APP_NAME,
-    icon: APP_WINDOW_ICON_PATH,
-    backgroundColor: "#f5f6fb",
-    webPreferences: {
-      preload: path.join(__dirname, "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  });
-
+function loadWindowRenderer(targetWindow) {
   const distIndex = path.join(__dirname, "..", "dist", "index.html");
   const preferredRendererUrl = getPreferredRendererUrl();
   const loadFallbackRenderer = () => {
-    if (!mainWindow) {
+    if (!targetWindow) {
       return;
     }
 
     if (fs.existsSync(distIndex)) {
-      mainWindow.loadFile(distIndex).catch((error) => {
+      targetWindow.loadFile(distIndex).catch((error) => {
         console.error("Failed to load bundled Sherlly renderer:", error);
-        mainWindow?.loadURL(DEV_RENDERER_URL).catch((fallbackError) => {
+        targetWindow?.loadURL(DEV_RENDERER_URL).catch((fallbackError) => {
           console.error("Failed to load Sherlly dev renderer:", fallbackError);
         });
       });
@@ -689,7 +679,7 @@ function createWindow() {
       return;
     }
 
-    mainWindow?.loadURL(DEV_RENDERER_URL).catch((error) => {
+    targetWindow?.loadURL(DEV_RENDERER_URL).catch((error) => {
       console.error("Failed to load Sherlly dev renderer:", error);
     });
   };
@@ -697,9 +687,9 @@ function createWindow() {
   if (preferredRendererUrl) {
     let fallbackStarted = false;
     const cleanupRendererLoadListeners = () => {
-      mainWindow?.webContents.removeListener("did-fail-load", handleRendererLoadFailure);
-      mainWindow?.webContents.removeListener("did-fail-provisional-load", handleRendererLoadFailure);
-      mainWindow?.webContents.removeListener("did-finish-load", cleanupRendererLoadListeners);
+      targetWindow?.webContents.removeListener("did-fail-load", handleRendererLoadFailure);
+      targetWindow?.webContents.removeListener("did-fail-provisional-load", handleRendererLoadFailure);
+      targetWindow?.webContents.removeListener("did-finish-load", cleanupRendererLoadListeners);
     };
     const handleRendererLoadFailure = (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
       if (fallbackStarted || isMainFrame === false || errorCode === -3) {
@@ -714,22 +704,49 @@ function createWindow() {
       loadFallbackRenderer();
     };
 
-    mainWindow.webContents.once("did-fail-load", handleRendererLoadFailure);
-    mainWindow.webContents.once("did-fail-provisional-load", handleRendererLoadFailure);
-    mainWindow.webContents.once("did-finish-load", cleanupRendererLoadListeners);
-    mainWindow.loadURL(preferredRendererUrl).catch((error) => {
+    targetWindow.webContents.once("did-fail-load", handleRendererLoadFailure);
+    targetWindow.webContents.once("did-fail-provisional-load", handleRendererLoadFailure);
+    targetWindow.webContents.once("did-finish-load", cleanupRendererLoadListeners);
+    targetWindow.loadURL(preferredRendererUrl).catch((error) => {
       handleRendererLoadFailure(null, 0, error.message, preferredRendererUrl, true);
     });
   } else {
     loadFallbackRenderer();
   }
 
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    show: false,
+    width: 1280,
+    height: 840,
+    minWidth: 1040,
+    minHeight: 680,
+    title: APP_NAME,
+    icon: APP_WINDOW_ICON_PATH,
+    backgroundColor: "#f5f6fb",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+
+  loadWindowRenderer(mainWindow);
+  mainWindow.webContents.on("did-start-loading", () => stickyWindows?.reset());
+  mainWindow.webContents.on("render-process-gone", () => stickyWindows?.reset("主窗口连接中断，请打开主窗口重试"));
+  mainWindow.on("hide", () => mainWindow?.webContents.send("sherlly:window-hidden"));
+  mainWindow.on("minimize", () => mainWindow?.webContents.send("sherlly:window-hidden"));
+
   mainWindow.on("closed", () => {
     mainWindow = null;
+    stickyWindows?.reset();
   });
 
   mainWindow.on("close", (event) => {
-    if (isQuitting || !tray || !reminderStore?.hasEnabled()) {
+    if (isQuitting || !tray) {
       return;
     }
 
@@ -750,6 +767,9 @@ function createTray() {
           showMainWindow();
         },
       },
+      { label: "显示任务便签", click: () => stickyWindows?.show("tasks") },
+      { label: "显示安全速记便签", click: () => stickyWindows?.show("vault") },
+      { label: "显示两个便签", click: () => { stickyWindows?.show("tasks"); stickyWindows?.show("vault"); } },
       { type: "separator" },
       { label: "退出", role: "quit" },
     ]),
@@ -1065,13 +1085,37 @@ app.whenReady().then(() => {
   ipcMain.handle("sherlly:open-attachment", (_event, filePath) => openAttachment(filePath));
   ipcMain.handle("sherlly:set-clipboard-capture", (_event, enabled) => setClipboardCapture(Boolean(enabled)));
   ipcMain.handle("sherlly:suppress-clipboard-capture", () => suppressClipboardCapture());
+  ipcMain.handle("sherlly:expire-secret-clipboard", (event) => {
+    if (stickyWindows?.kindOf(event.sender) !== "vault") return false;
+    return secretClipboardGuard.schedule();
+  });
   ipcMain.handle("sherlly:get-update-status", () => getUpdateStatusSnapshot());
   ipcMain.handle("sherlly:check-for-updates", () => checkForUpdates());
   ipcMain.handle("sherlly:download-update", () => downloadUpdate());
   ipcMain.handle("sherlly:install-update", () => installDownloadedUpdate());
 
   createWindow();
+  stickyWindows = createStickyWindows({
+    BrowserWindow, screen, ipcMain,
+    statePath: path.join(app.getPath("userData"), "sherlly-sticky-windows.json"),
+    windowOptions: {
+      icon: APP_WINDOW_ICON_PATH,
+      webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false },
+    },
+    loadRenderer: loadWindowRenderer,
+    getMainWindow: () => mainWindow,
+    isQuitting: () => isQuitting,
+    openMain(target) {
+      showMainWindow();
+      const owner = mainWindow;
+      const navigate = () => { if (!owner.isDestroyed()) owner.webContents.send("sherlly:desktop-navigate", target); };
+      if (owner.webContents.isLoading()) owner.webContents.once("did-finish-load", navigate);
+      else navigate();
+    },
+  });
   createTray();
+  stickyWindows.show("tasks");
+  stickyWindows.show("vault");
   registerShortcuts();
   checkRecurringReminders();
   reminderCheckTimer = setInterval(checkRecurringReminders, 1000);
@@ -1083,9 +1127,7 @@ app.whenReady().then(() => {
   }
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    }
+    showMainWindow();
   });
 });
 
@@ -1100,6 +1142,7 @@ app.on("before-quit", () => {
 });
 
 app.on("will-quit", () => {
+  secretClipboardGuard.dispose();
   stopTrayFlash();
   globalShortcut.unregister(QUICK_CAPTURE_SHORTCUT);
   if (reminderCheckTimer) {

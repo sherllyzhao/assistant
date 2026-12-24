@@ -147,6 +147,7 @@ import {
   subscribeSyncStatus,
 } from "./lib/storage.js";
 import { createDataSession } from "./lib/dataSession.js";
+import { useDesktopStickies } from "./lib/useDesktopStickies.js";
 import { createTombstone, missingSyncRecords } from "./lib/syncModel.js";
 import { createDataExport, downloadDataExport, validateDataImport } from "./lib/dataPortability.js";
 import { runClientDiagnostics } from "./lib/diagnostics.js";
@@ -444,6 +445,7 @@ function TaskSettingsGroup({ title, summary, detailsRef, children }) {
 
 function App() {
   const [data, displayData] = useState(initialData);
+  const [desktopSession, setDesktopSession] = useState({ accountId: null, key: null });
   const reminderRuntime = useMemo(() => getReminderRuntime(window.sherlly), []);
   const [account, setAccount] = useState(() => (cloudSyncEnabled ? getStoredAccount() : null));
   const [authMode, setAuthMode] = useState("login");
@@ -629,6 +631,32 @@ function App() {
     });
   }
 
+  useEffect(() => {
+    for (const timer of vaultUnlockTimersRef.current.values()) window.clearTimeout(timer);
+    vaultUnlockTimersRef.current.clear();
+    setVaultUnlockedItems({});
+    setVaultMasterPassword("");
+  }, [account?.id]);
+
+  useDesktopStickies({
+    data,
+    ready: isLoaded && (!cloudSyncEnabled || Boolean(account)) && desktopSession.accountId === (account?.id || "guest"),
+    scope: desktopSession.key,
+    message: cloudSyncEnabled && !account ? "请打开主窗口登录" : syncError,
+    sessionRef: dataSessionRef,
+    onError: handleSyncError,
+    onNavigate({ view, taskId }) {
+      setActiveView(view === "vault" ? "vault" : "tasks");
+      setDetailTaskId(taskId || "");
+    },
+    onHide() {
+      for (const timer of vaultUnlockTimersRef.current.values()) window.clearTimeout(timer);
+      vaultUnlockTimersRef.current.clear();
+      setVaultUnlockedItems({});
+      setVaultMasterPassword("");
+    },
+  });
+
   useWeComSync({
     accountId: account?.id,
     cloudEnabled: cloudSyncEnabled,
@@ -642,12 +670,14 @@ function App() {
     setSyncError(cloudSyncEnabled && account ? "已登录，点击“刷新数据”读取云端数据" : "");
     if (cloudSyncEnabled && !account) return;
     const scope = account?.id || "guest";
+    const desktopKey = createId("desktop");
     const session = createDataSession({
       load: (options) => loadAppData(scope, options),
       save: (next, revision) => saveAppData(next, scope, revision),
       isSame: isSameData,
       display(next) {
         displayData(next);
+        setDesktopSession((previous) => previous.key === desktopKey ? previous : { accountId: scope, key: desktopKey });
         setIsLoaded(true);
       },
     });
@@ -2979,6 +3009,14 @@ function App() {
           </div>
         </div>
         <div className="topbar-actions">
+          {window.sherlly?.showSticky && <>
+            <button className="secondary-button" type="button" onClick={() => window.sherlly.showSticky("tasks")}>
+              <ClipboardList size={16} />任务便签
+            </button>
+            <button className="secondary-button" type="button" onClick={() => window.sherlly.showSticky("vault")}>
+              <ShieldCheck size={16} />速记便签
+            </button>
+          </>}
           <button
             className="secondary-button"
             type="button"
