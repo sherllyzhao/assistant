@@ -162,6 +162,7 @@ const filterOptions = [
   { value: "todo", label: "待办" },
   { value: "doing", label: "进行中" },
   { value: "waiting", label: "等待他人" },
+  { value: "deferred", label: "已延期" },
   { value: "done", label: "已完成" },
 ];
 
@@ -1062,7 +1063,7 @@ function App() {
   }, []);
 
   const taskStats = useMemo(() => {
-    const activeTasks = data.tasks.filter((task) => !["done", "cancelled"].includes(task.status));
+    const activeTasks = data.tasks.filter(isActiveTask);
 
     return {
       active: activeTasks.length,
@@ -1078,7 +1079,7 @@ function App() {
     return data.tasks
       .filter((task) => {
         if (taskFilter === "active") {
-          return !["done", "cancelled"].includes(task.status);
+          return isActiveTask(task);
         }
 
         if (taskFilter === "all") {
@@ -3169,6 +3170,10 @@ function App() {
                   </button>
                 ))}
               </div>
+
+              {taskFilter === "deferred" ? (
+                <p>延期任务暂不提醒，也不计入未完成和逾期；无需设置日期，可随时恢复为待办。</p>
+              ) : null}
 
               <ScheduleSuggestionsPanel
                 onAddToCalendar={(task) => {
@@ -6130,6 +6135,7 @@ function TaskRow({
   const status = getStatusMeta(task.status);
   const statusTone = taskStatuses.some((item) => item.value === task.status) ? task.status : "todo";
   const overdue = isOverdue(task, now);
+  const isDeferred = task.status === "deferred";
   const dailyProgress = getDailyProgress(task, now);
   const isScheduledTask = dailyProgress.isScheduled;
   const reminderAt = getTaskReminderAt(task);
@@ -6170,7 +6176,7 @@ function TaskRow({
             <CalendarClock size={14} />
             {formatDateTime(task.dueAt)}
           </span>
-          {reminderWindowLabel ? (
+          {isDeferred ? <span>提醒已暂停</span> : reminderWindowLabel ? (
             <span>
               <Bell size={14} />
               预定提醒 · {reminderWindowLabel}
@@ -6190,7 +6196,7 @@ function TaskRow({
             </span>
           ) : null}
         </div>
-        {isScheduledTask ? (
+        {isScheduledTask && !isDeferred ? (
           <>
             <DailyProgressBadge progress={dailyProgress} />
             <div className="slot-state-list">
@@ -6249,14 +6255,20 @@ function TaskRow({
             </option>
           ))}
         </select>
-        <button type="button" onClick={() => onStart(task)}>
-          开始执行
-        </button>
-        {isScheduledTask ? (
+        {isDeferred ? (
+          <button type="button" onClick={() => onStatusChange(task, "todo")}>
+            恢复待办
+          </button>
+        ) : (
+          <button type="button" onClick={() => onStart(task)}>
+            开始执行
+          </button>
+        )}
+        {!isDeferred && isScheduledTask ? (
           <button type="button" onClick={() => onCompleteOnce(task)} disabled={dailyProgress.available === 0}>
             完成一次
           </button>
-        ) : (
+        ) : isDeferred ? null : (
           <button type="button" onClick={() => onStatusChange(task, "done")} disabled={task.status === "done"}>
             完成任务
           </button>

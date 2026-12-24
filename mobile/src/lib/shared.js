@@ -59,7 +59,7 @@ export function normalizeSyncEnvelope(value) {
 }
 
 export function isActiveTask(task) {
-  return !["done", "cancelled"].includes(task?.status);
+  return !["done", "cancelled", "deferred"].includes(task?.status);
 }
 
 export function getPriorityMeta(priority) {

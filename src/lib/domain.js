@@ -2,6 +2,7 @@ export const taskStatuses = [
   { value: "todo", label: "待办" },
   { value: "doing", label: "进行中" },
   { value: "waiting", label: "等待他人" },
+  { value: "deferred", label: "已延期" },
   { value: "done", label: "已完成" },
   { value: "cancelled", label: "已取消" },
 ];
@@ -1306,7 +1307,7 @@ export function getStatusMeta(status) {
 }
 
 export function isActiveTask(task) {
-  return !["done", "cancelled"].includes(task.status);
+  return !["done", "cancelled", "deferred"].includes(task.status);
 }
 
 export function isOverdue(task, now = new Date()) {
