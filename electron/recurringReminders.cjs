@@ -45,7 +45,7 @@ function normalizeReminderDefinition(draft, existing = null) {
 
   if (draft.createdAt) item.createdAt = String(draft.createdAt);
   if (draft.updatedAt) item.updatedAt = String(draft.updatedAt);
-  const sameSchedule = existing?.enabled && item.enabled && existing.time === item.time
+  const sameSchedule = existing && existing.time === item.time
     && JSON.stringify(existing.days) === JSON.stringify(item.days);
   if (sameSchedule && existing.lastOccurrence) item.lastOccurrence = existing.lastOccurrence;
   if (sameSchedule && existing.nextRepeatAt) item.nextRepeatAt = existing.nextRepeatAt;
@@ -97,9 +97,8 @@ function createReminderStore(filePath) {
     takeDue(now = new Date()) {
       const due = [];
       const timestamp = now.getTime();
-      const today = getLocalDateKey(now);
       const next = reminders.map((item) => {
-        if (item.completedDate === today || !isRecurringReminderDue(item, now)) return item;
+        if (item.completedDate || !isRecurringReminderDue(item, now)) return item;
 
         const occurrence = getReminderOccurrenceKey(item, now);
         if (item.lastOccurrence !== occurrence) {

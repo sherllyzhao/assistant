@@ -46,9 +46,8 @@ function checkBrowserReminders() {
   const now = new Date();
   const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   let changed = false;
-  const today = getLocalDateKey(now);
   const reminders = readBrowserRuntimeReminders().map((reminder) => {
-    if (!reminder.enabled || reminder.completedDate === today
+    if (!reminder.enabled || reminder.completedDate
       || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(reminder.time)
       || reminder.time > time || !reminder.days?.includes(now.getDay())) return reminder;
 
@@ -96,7 +95,7 @@ function createBrowserReminderRuntime() {
       const currentById = new Map(readBrowserRuntimeReminders().map((reminder) => [reminder.id, reminder]));
       const next = normalizeReminderDefinitions(reminders).map((reminder) => {
         const current = currentById.get(reminder.id);
-        const sameSchedule = current?.enabled && reminder.enabled && current.time === reminder.time
+        const sameSchedule = current && current.time === reminder.time
           && JSON.stringify(current.days) === JSON.stringify(reminder.days);
         return {
           ...reminder,

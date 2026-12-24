@@ -61,7 +61,7 @@ describe("recurring reminder runtime store", () => {
     expect(store.hasEnabled()).toBe(false);
   });
 
-  it("repeats every five minutes until completed, then resets on the next scheduled day", () => {
+  it("repeats until completed and stays stopped across scheduled days until unchecked", () => {
     const store = createStore();
     store.save({ id: "daily", title: "打卡", time: "18:00", days: [1], enabled: true });
     expect(store.takeDue(new Date(2026, 11, 7, 18, 0))).toHaveLength(1);
@@ -70,6 +70,9 @@ describe("recurring reminder runtime store", () => {
 
     store.replace([{ ...store.list()[0], completedDate: "2026-12-07" }]);
     expect(store.takeDue(new Date(2026, 11, 7, 18, 10))).toHaveLength(0);
+    expect(store.takeDue(new Date(2026, 11, 14, 18, 0))).toHaveLength(0);
+
+    store.replace([{ ...store.list()[0], completedDate: "" }]);
     expect(store.takeDue(new Date(2026, 11, 14, 18, 0))).toHaveLength(1);
   });
 

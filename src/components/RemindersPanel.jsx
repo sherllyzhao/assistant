@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { BellRing, Pencil, Plus, Save, Trash2, X } from "lucide-react";
 
 const weekDays = [
@@ -31,13 +31,6 @@ export function RemindersPanel({ error: runtimeError = "", onDelete, onSave, rem
   const [editingId, setEditingId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [today, setToday] = useState(getLocalDateKey);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setToday(getLocalDateKey()), 30000);
-    return () => window.clearInterval(timer);
-  }, []);
-
   async function updateReminders(action, onSuccess) {
     setBusy(true);
     setError("");
@@ -110,7 +103,7 @@ export function RemindersPanel({ error: runtimeError = "", onDelete, onSave, rem
             ))}
           </div>
         </fieldset>
-        <p className="reminders-repeat-note">未勾选“已完成”前，每 5 分钟提醒一次；每天按所选日期重新开始。</p>
+        <p className="reminders-repeat-note">勾选“已完成”后会持续停止提醒，取消勾选后恢复；未完成时每 5 分钟提醒一次。</p>
         <div className="reminder-editor-actions">
           {editingId ? <button className="secondary-button" onClick={resetDraft} type="button"><X size={16} />取消编辑</button> : null}
           <button className="primary-button" disabled={busy || !draft.title.trim() || !draft.time || draft.days.length === 0} type="submit">
@@ -133,8 +126,8 @@ export function RemindersPanel({ error: runtimeError = "", onDelete, onSave, rem
               <strong>{reminder.title}</strong>
               <span>{formatDays(reminder.days)} · 每 5 分钟提醒，完成后停止</span>
             </div>
-            <label className={`reminder-complete-control ${reminder.completedDate === today ? "is-complete" : ""}`}>
-              <input aria-label={`${reminder.title} 已完成`} checked={reminder.completedDate === today} disabled={busy || reminder.enabled === false} onChange={(event) => updateReminders(() => onSave({ ...reminder, completedDate: event.target.checked ? today : "" }))} type="checkbox" />
+            <label className={`reminder-complete-control ${reminder.completedDate ? "is-complete" : ""}`}>
+              <input aria-label={`${reminder.title} 已完成`} checked={Boolean(reminder.completedDate)} disabled={busy || reminder.enabled === false} onChange={(event) => updateReminders(() => onSave({ ...reminder, completedDate: event.target.checked ? getLocalDateKey() : "" }))} type="checkbox" />
               <span>已完成</span>
             </label>
             <button className="icon-button" disabled={busy} onClick={() => editReminder(reminder)} title="编辑提醒" type="button"><Pencil size={16} /></button>
