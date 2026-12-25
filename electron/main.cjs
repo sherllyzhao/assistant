@@ -24,6 +24,7 @@ const { createStickyWindows } = require("./stickyWindows.cjs");
 const { createSecretClipboardGuard } = require("./secretClipboard.cjs");
 const { createPunchReminders } = require("./punchReminders.cjs");
 const { pathToFileURL } = require("node:url");
+const { createReminderPopup } = require("./reminderPopup.cjs");
 
 const APP_NAME = "Sherlly Assistant";
 const APP_USER_MODEL_ID = "com.sherlly.assistant";
@@ -56,6 +57,7 @@ let pendingInstallAfterDownload = false;
 let isQuitting = false;
 let reminderCheckTimer = null;
 let reminderStore;
+let reminderPopup;
 
 const defaultData = {
   tasks: [],
@@ -271,8 +273,16 @@ function writeDataFile(data) {
 
 function checkRecurringReminders() {
   try {
-    for (const reminder of reminderStore.takeDue()) {
+    const due = reminderStore.takeDue();
+    for (const reminder of due) {
       notify({ title: "Sherlly 每日提醒", body: reminder.title });
+    }
+    if (due.length) {
+      reminderPopup?.show({
+        title: due.length === 1 ? due[0].title : `${due.length} 条每日提醒`,
+        body: due.map((reminder) => reminder.title).join("、"),
+        time: due.map((reminder) => reminder.time).filter(Boolean).join(" / "),
+      });
     }
   } catch (error) {
     console.error("Failed to check Sherlly reminders:", error);
@@ -1060,6 +1070,14 @@ Menu.setApplicationMenu(null);
 app.whenReady().then(() => {
   setupAutoUpdates();
   reminderStore = createReminderStore(path.join(app.getPath("userData"), "sherlly-reminders.json"));
+  reminderPopup = createReminderPopup({
+    BrowserWindow, screen, preload: path.join(__dirname, "preload.cjs"),
+  });
+  ipcMain.handle("sherlly:close-reminder-popup", (event) => {
+    if (!reminderPopup?.owns(event.sender)) return false;
+    reminderPopup.close();
+    return true;
+  });
   const punches = createPunchReminders({
     file: path.join(app.getPath("userData"), "sherlly-punch-reminders.json"), safeStorage, notify,
   });

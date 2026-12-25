@@ -28,6 +28,7 @@ function formatDays(days = []) {
 }
 
 export function RemindersPanel({ error: runtimeError = "", onDelete, onSave, reminders = [] }) {
+  const today = getLocalDateKey();
   const [draft, setDraft] = useState(createEmptyDraft);
   const [editingId, setEditingId] = useState("");
   const [busy, setBusy] = useState(false);
@@ -149,8 +150,8 @@ export function RemindersPanel({ error: runtimeError = "", onDelete, onSave, rem
                 <input aria-label={`${reminder.title} 持续重复提醒`} checked={reminder.repeatEnabled !== false} disabled={busy} onChange={(event) => updateReminders(() => onSave({ ...reminder, repeatEnabled: event.target.checked }))} role="switch" type="checkbox" />
                 <span>持续提醒</span>
               </label>
-              <label className={`reminder-complete-control ${reminder.completedDate ? "is-complete" : ""}`}>
-                <input aria-label={`${reminder.title} 已完成`} checked={Boolean(reminder.completedDate)} disabled={busy || reminder.enabled === false} onChange={(event) => updateReminders(() => onSave({ ...reminder, completedDate: event.target.checked ? getLocalDateKey() : "" }))} type="checkbox" />
+              <label className={`reminder-complete-control ${reminder.completedDate === today ? "is-complete" : ""}`}>
+                <input aria-label={`${reminder.title} 已完成`} checked={reminder.completedDate === today} disabled={busy || reminder.enabled === false} onChange={(event) => updateReminders(() => onSave({ ...reminder, completedDate: event.target.checked ? today : "" }))} type="checkbox" />
                 <span>已完成</span>
               </label>
             </div>

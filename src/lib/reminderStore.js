@@ -47,7 +47,7 @@ function checkBrowserReminders() {
   const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   let changed = false;
   const reminders = readBrowserRuntimeReminders().map((reminder) => {
-    if (!reminder.enabled || reminder.completedDate
+    if (!reminder.enabled || reminder.completedDate === getLocalDateKey(now)
       || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(reminder.time)
       || reminder.time > time || !reminder.days?.includes(now.getDay())) return reminder;
 

@@ -98,7 +98,7 @@ function createReminderStore(filePath) {
       const due = [];
       const timestamp = now.getTime();
       const next = reminders.map((item) => {
-        if (item.completedDate || !isRecurringReminderDue(item, now)) return item;
+        if (item.completedDate === getLocalDateKey(now) || !isRecurringReminderDue(item, now)) return item;
 
         const occurrence = getReminderOccurrenceKey(item, now);
         if (item.lastOccurrence !== occurrence) {

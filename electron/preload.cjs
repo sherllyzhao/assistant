@@ -52,7 +52,7 @@ const mainApi = {
 
 const argument = process.argv.find((value) => value.startsWith("--sherlly-window="));
 const requestedKind = argument?.split("=")[1];
-const windowType = ["tasks", "vault"].includes(requestedKind) ? requestedKind : "main";
+const windowType = ["tasks", "vault", "reminder"].includes(requestedKind) ? requestedKind : "main";
 const subscribe = (channel, callback) => {
   if (typeof callback !== "function") return () => {};
   const listener = (_event, payload) => callback(payload);
@@ -74,6 +74,9 @@ const desktopApi = {
   onStickySnapshot: (callback) => subscribe("sherlly:sticky-snapshot", callback),
   onWindowHidden: (callback) => subscribe("sherlly:window-hidden", callback),
 };
+const reminderPopupApi = {
+  closeReminderPopup: () => ipcRenderer.invoke("sherlly:close-reminder-popup"),
+};
 contextBridge.exposeInMainWorld("sherlly", {
   ...(windowType === "main" ? {
     ...mainApi,
@@ -82,5 +85,6 @@ contextBridge.exposeInMainWorld("sherlly", {
     onStickyCommand: (callback) => subscribe("sherlly:sticky-owner-command", callback),
     onDesktopNavigate: (callback) => subscribe("sherlly:desktop-navigate", callback),
   } : {}),
+  ...(windowType === "reminder" ? reminderPopupApi : {}),
   ...desktopApi,
 });

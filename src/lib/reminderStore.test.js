@@ -187,11 +187,8 @@ describe.each(["desktop", "browser"])("%s recurring reminders", (platform) => {
     expect(driver.notifications).toHaveLength(1);
   });
 
-  it("keeps a completed reminder stopped across days until it is unchecked", async () => {
+  it("automatically resumes a completed reminder on the next selected day", async () => {
     const driver = await createDriver(platform, reminder({ completedDate: "2026-12-22" }), at(23, 10, 2));
-    expect(driver.notifications).toEqual([]);
-    await driver.sync(reminder());
-    driver.check(at(23, 10, 7));
     expect(driver.notifications).toEqual(["打卡-早"]);
   });
 
