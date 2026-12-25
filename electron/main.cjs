@@ -20,9 +20,10 @@ const path = require("node:path");
 const { createHash, randomBytes } = require("node:crypto");
 const { createReminderStore } = require("./recurringReminders.cjs");
 const { readClipboardText } = require("./clipboardText.cjs");
+const { startClipboardMonitor } = require("./clipboardSource.cjs");
 const { createStickyWindows } = require("./stickyWindows.cjs");
 const { createSecretClipboardGuard } = require("./secretClipboard.cjs");
-const { createPunchReminders } = require("./punchReminders.cjs");
+const { createPunchReminders, isPunchCredential } = require("./punchReminders.cjs");
 const { pathToFileURL } = require("node:url");
 const { createReminderPopup } = require("./reminderPopup.cjs");
 
@@ -78,9 +79,8 @@ const defaultData = {
 const CLIPBOARD_POLL_INTERVAL_MS = 1500;
 const CLIPBOARD_SUPPRESS_DURATION_MS = 3000;
 const CLIPBOARD_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
-let clipboardPollTimer = null;
+let stopClipboardMonitor = null;
 const secretClipboardGuard = createSecretClipboardGuard({ clipboard, suppress: suppressClipboardCapture });
-let lastClipboardSignature = "";
 let clipboardSuppressUntil = 0;
 
 function getDataPath() {
@@ -1009,27 +1009,16 @@ function computeClipboardSignature(text, pngBuffer) {
   return hash.digest("hex");
 }
 
-function pollClipboard({ initial = false } = {}) {
-  const suppressed = Date.now() < clipboardSuppressUntil;
+function readClipboardSnapshot() {
   const text = readClipboardText(clipboard);
   const { image, pngBuffer } = readClipboardImagePng();
+  if (!text && !pngBuffer) return null;
+  return { text, image, pngBuffer, signature: computeClipboardSignature(text, pngBuffer) };
+}
 
-  if (!text && !pngBuffer) {
-    return;
-  }
-
-  const signature = computeClipboardSignature(text, pngBuffer);
-
-  if (signature === lastClipboardSignature) {
-    return;
-  }
-
-  lastClipboardSignature = signature;
-
+function sendClipboardCapture({ text, image, pngBuffer }, clipboardOrigin) {
   // A copied HR session must never become a syncable clipboard candidate.
-  if (initial || suppressed || /\bPHPSESSID\s*=|^cookie\s*:/im.test(text)) {
-    return;
-  }
+  if (isPunchCredential(text)) return;
 
   const { dataUrl: imageDataUrl, tooLarge: imageTooLarge } = image
     ? convertImageToDataUrl(image, pngBuffer)
@@ -1037,6 +1026,7 @@ function pollClipboard({ initial = false } = {}) {
 
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send("sherlly:clipboard-captured", {
+      clipboardOrigin,
       text,
       imageDataUrl,
       imageTooLarge,
@@ -1046,19 +1036,18 @@ function pollClipboard({ initial = false } = {}) {
 }
 
 function setClipboardCapture(enabled) {
-  if (clipboardPollTimer) {
-    clearInterval(clipboardPollTimer);
-    clipboardPollTimer = null;
+  if (enabled && !stopClipboardMonitor) {
+    stopClipboardMonitor = startClipboardMonitor({
+      interval: CLIPBOARD_POLL_INTERVAL_MS,
+      readSnapshot: readClipboardSnapshot,
+      isSuppressed: (startedAt) => startedAt < clipboardSuppressUntil,
+      onCapture: sendClipboardCapture,
+    });
+  } else if (!enabled) {
+    stopClipboardMonitor?.();
+    stopClipboardMonitor = null;
   }
-
-  if (!enabled) {
-    return { ok: true, enabled: false };
-  }
-
-  lastClipboardSignature = "";
-  pollClipboard({ initial: true });
-  clipboardPollTimer = setInterval(() => pollClipboard(), CLIPBOARD_POLL_INTERVAL_MS);
-  return { ok: true, enabled: true };
+  return { ok: true, enabled };
 }
 
 app.setName(APP_NAME);
@@ -1193,8 +1182,5 @@ app.on("will-quit", () => {
     reminderCheckTimer = null;
   }
 
-  if (clipboardPollTimer) {
-    clearInterval(clipboardPollTimer);
-    clipboardPollTimer = null;
-  }
+  setClipboardCapture(false);
 });

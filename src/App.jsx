@@ -167,6 +167,8 @@ const filterOptions = [
   { value: "done", label: "已完成" },
 ];
 
+const DONE_TASKS_PAGE_SIZE = 10;
+
 const sourceOptions = [
   { value: "手动录入", label: "手动录入" },
   { value: "快捷键速记", label: "快捷键速记" },
@@ -490,6 +492,7 @@ function App() {
   const [assistantDraftQuestion, setAssistantDraftQuestion] = useState(assistantQuestionPresets[0]);
   const [taskFilter, setTaskFilter] = useState("active");
   const [searchQuery, setSearchQuery] = useState("");
+  const [doneTasksPage, setDoneTasksPage] = useState(1);
   const [logRange, setLogRange] = useState("today");
   const [reminderAlerts, setReminderAlerts] = useState([]);
   const [attachmentPreview, setAttachmentPreview] = useState(null);
@@ -1138,6 +1141,26 @@ function App() {
         return priorityScore[a.priority] - priorityScore[b.priority] || dueA - dueB;
       });
   }, [data.tasks, searchQuery, taskFilter]);
+
+  const doneTasksPageCount =
+    taskFilter === "done" ? Math.max(1, Math.ceil(filteredTasks.length / DONE_TASKS_PAGE_SIZE)) : 1;
+  const currentDoneTasksPage = Math.min(doneTasksPage, doneTasksPageCount);
+  const visibleTasks = useMemo(() => {
+    if (taskFilter !== "done") {
+      return filteredTasks;
+    }
+
+    const pageStart = (currentDoneTasksPage - 1) * DONE_TASKS_PAGE_SIZE;
+    return filteredTasks.slice(pageStart, pageStart + DONE_TASKS_PAGE_SIZE);
+  }, [currentDoneTasksPage, filteredTasks, taskFilter]);
+
+  useEffect(() => {
+    setDoneTasksPage(1);
+  }, [searchQuery, taskFilter]);
+
+  useEffect(() => {
+    setDoneTasksPage((currentPage) => Math.min(currentPage, doneTasksPageCount));
+  }, [doneTasksPageCount]);
 
   const vaultItems = useMemo(() => normalizeVaultItems(data.vaultItems), [data.vaultItems]);
   const filteredVaultItems = useMemo(() => {
@@ -3050,7 +3073,7 @@ function App() {
             className="icon-button"
             type="button"
             onClick={toggleClipboardCapture}
-            title={data.settings.clipboardCaptureEnabled ? "关闭剪贴板捕获（复制内容自动进候选池）" : "开启剪贴板捕获（复制内容自动进候选池，仅桌面端）"}
+            title={`${data.settings.clipboardCaptureEnabled ? "关闭" : "开启"}剪贴板捕获（仅桌面端）：识别为企业微信或微信的文字无需关键词，其他文字需命中任务关键词；图片也会进入候选池`}
           >
             {data.settings.clipboardCaptureEnabled ? <ClipboardCheck size={18} /> : <ClipboardX size={18} />}
           </button>
@@ -3228,7 +3251,7 @@ function App() {
                 {filteredTasks.length === 0 ? (
                   <EmptyState icon={<Inbox size={24} />} text="当前筛选下没有任务" />
                 ) : (
-                  filteredTasks.map((task) => (
+                  visibleTasks.map((task) => (
                     <TaskRow
                       key={task.id}
                       task={task}
@@ -3244,6 +3267,30 @@ function App() {
                   ))
                 )}
               </div>
+
+              {taskFilter === "done" && doneTasksPageCount > 1 ? (
+                <nav className="task-pagination" aria-label="已完成任务分页">
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    disabled={currentDoneTasksPage === 1}
+                    onClick={() => setDoneTasksPage(Math.max(1, currentDoneTasksPage - 1))}
+                  >
+                    上一页
+                  </button>
+                  <span aria-live="polite">
+                    第 {currentDoneTasksPage} / {doneTasksPageCount} 页 · 共 {filteredTasks.length} 条
+                  </span>
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    disabled={currentDoneTasksPage === doneTasksPageCount}
+                    onClick={() => setDoneTasksPage(Math.min(doneTasksPageCount, currentDoneTasksPage + 1))}
+                  >
+                    下一页
+                  </button>
+                </nav>
+              ) : null}
 
             </>
           ) : activeView === "reminders" ? (

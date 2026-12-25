@@ -4611,6 +4611,28 @@ body {
   gap: 8px;
 }
 
+.task-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.task-pagination .secondary-button {
+  min-width: 76px;
+  min-height: 34px;
+  padding: 0 12px;
+}
+
+.task-pagination span {
+  min-width: 150px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
 .task-row {
   padding: 15px 16px;
   background: var(--surface);
@@ -4717,6 +4739,15 @@ textarea:focus {
   .task-area,
   .panel {
     padding: 14px;
+  }
+
+  .task-pagination {
+    justify-content: stretch;
+  }
+
+  .task-pagination span {
+    flex: 1;
+    min-width: 0;
   }
 }
 

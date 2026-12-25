@@ -6,7 +6,7 @@ function slotStatus(slot, state) {
   if (!state.configured) return "未配置";
   if (state.error) return "无法核验";
   if (!slot.due) return "未到时间";
-  return state.checkedAt ? "未打卡" : "待核验";
+  return slot.checked ? "未打卡" : "待核验";
 }
 
 export function PunchReminders({ api, weekDays }) {
@@ -15,6 +15,7 @@ export function PunchReminders({ api, weekDays }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const cookie = useRef(null);
+  const tokens = useRef(null);
 
   // Poll only the local snapshot. Opening this panel never triggers HR requests.
   useEffect(() => {
@@ -115,16 +116,22 @@ export function PunchReminders({ api, weekDays }) {
           <input type="password" autoComplete="off" spellCheck={false} ref={cookie} disabled={busy} maxLength={8192}
             placeholder={configured ? "已加密保存，留空沿用，填入新值可更新" : "粘贴 hr.china9.cn 的完整 Cookie 值"} />
         </label>
-        <p className="reminders-repeat-note">只查询打卡记录，不代打卡。Cookie 仅在本机加密保存，不随账号同步。新 Cookie 核验成功后才保存。{!configured && "首次保存后自动开启。"}</p>
+        <label className="punch-cookie">tokens 参数
+          <input type="password" autoComplete="off" spellCheck={false} ref={tokens} disabled={busy} maxLength={256}
+            placeholder={configured ? "留空沿用原值，旧版首次使用请补填" : "粘贴 Form Data 中的 tokens 值"} />
+        </label>
+        <p className="reminders-repeat-note">只查询打卡记录，不代打卡。Cookie 和 tokens 仅在本机加密保存，不随账号同步。新凭据核验成功后才保存。{!configured && "首次保存后自动开启。"}</p>
         <div className="punch-actions">
           {configured && <button type="button" className="secondary-button" disabled={busy} onClick={() => {
-            if (window.confirm("清除本机打卡设置和 Cookie，并停止打卡提醒？")) perform("clear");
+            if (window.confirm("清除本机打卡设置、Cookie 和 tokens，并停止打卡提醒？")) perform("clear");
           }}>清除配置</button>}
           <button type="button" className="secondary-button" disabled={busy} onClick={() => { setDraft(null); setError(""); }}>取消</button>
           <button type="button" className="primary-button" disabled={busy || !draft.days.length} onClick={() => {
             const value = cookie.current.value.trim();
+            const tokenValue = tokens.current.value.trim();
             cookie.current.value = "";
-            perform("save", { ...draft, cookie: value });
+            tokens.current.value = "";
+            perform("save", { ...draft, cookie: value, tokens: tokenValue });
           }}>{busy ? "正在核验…" : "测试连接并保存"}</button>
         </div>
       </>}

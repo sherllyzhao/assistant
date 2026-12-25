@@ -1561,8 +1561,12 @@ export function detectCandidatesFromText(text) {
   return compactText ? [createCandidate(compactText)] : [];
 }
 
-export function createClipboardCandidates({ text = "", imageDataUrl = "", imageName = "" } = {}, now = new Date()) {
+export function createClipboardCandidates(
+  { text = "", imageDataUrl = "", imageName = "", clipboardOrigin = "unknown" } = {},
+  now = new Date(),
+) {
   const source = "剪贴板捕获";
+  const fromChat = clipboardOrigin === "wecom" || clipboardOrigin === "wechat";
   const compactText = String(text || "").trim();
   const lines = compactText
     .split(/\r?\n/)
@@ -1571,7 +1575,7 @@ export function createClipboardCandidates({ text = "", imageDataUrl = "", imageN
   const safeLines = lines.filter((line) => !SENSITIVE_CONTENT_PATTERN.test(line));
 
   const candidates = safeLines
-    .filter((line) => TASK_KEYWORD_PATTERN.test(line))
+    .filter((line) => fromChat || TASK_KEYWORD_PATTERN.test(line))
     .slice(0, 20)
     .map((line) => createCandidate(line, source, now));
 
