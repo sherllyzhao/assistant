@@ -18,6 +18,7 @@ const authStorageKey = "sherlly-assistant:auth:v1";
 const deviceIdStorageKey = "sherlly-assistant:device:v1";
 const syncStateStoragePrefix = "sherlly-assistant:sync:v1";
 const syncModeStorageKey = "sherlly-assistant:sync-mode:v1";
+const syncConflictPolicyStorageKey = "sherlly-assistant:sync-conflict-policy:v1";
 const legacyToolsStorageKey = "sherlly_tools_library";
 const syncStatusEventName = "sherlly:sync-status";
 const cloudApiBaseUrl = String(import.meta.env.VITE_SHERLLY_API_URL || "").replace(/\/+$/, "");
@@ -178,6 +179,17 @@ export function setSyncMode(mode) {
   return nextMode;
 }
 
+export function getSyncConflictPolicy() {
+  const policy = window.localStorage.getItem(syncConflictPolicyStorageKey);
+  return ["local-wins", "cloud-wins"].includes(policy) ? policy : "merge";
+}
+
+export function setSyncConflictPolicy(policy) {
+  const nextPolicy = ["local-wins", "cloud-wins"].includes(policy) ? policy : "merge";
+  window.localStorage.setItem(syncConflictPolicyStorageKey, nextPolicy);
+  return nextPolicy;
+}
+
 export function getTurnstileSiteKey() {
   return turnstileSiteKey;
 }
@@ -331,6 +343,14 @@ export function mergeData(cloudData, localData) {
 
 export function isSameData(left, right) {
   return stableStringify(normalizeData(left)) === stableStringify(normalizeData(right));
+}
+
+function resolveSyncConflict(cloudData, localData) {
+  const policy = getSyncConflictPolicy();
+
+  if (policy === "local-wins") return normalizeData(localData);
+  if (policy === "cloud-wins") return normalizeData(cloudData);
+  return mergeData(cloudData, localData);
 }
 
 function createAuthRequiredError(message = "请先登录 Sherlly 账号") {
@@ -534,8 +554,14 @@ async function saveCloudData(auth, data, baseRevision) {
   } catch (error) {
     if (error.status !== 409 || !error.body?.envelope) throw error;
     const current = parseSyncSnapshot(error.body.envelope, { allowLegacy: false });
-    updateSyncState(auth.user.id, { status: "conflict-resolving", message: "检测到其他设备更新，正在自动合并" });
-    return putCloudData(auth, mergeData(current.data, data), current.revision);
+    const policy = getSyncConflictPolicy();
+    const message = policy === "local-wins"
+      ? "检测到其他设备更新，正在用本机数据覆盖云端"
+      : policy === "cloud-wins"
+        ? "检测到其他设备更新，正在用云端数据覆盖本机"
+        : "检测到其他设备更新，正在按更新时间自动合并";
+    updateSyncState(auth.user.id, { status: "conflict-resolving", message });
+    return putCloudData(auth, resolveSyncConflict(current.data, data), current.revision);
   }
 }
 
@@ -706,8 +732,8 @@ export async function loadAppData(scope, { allowFallback = true } = {}) {
     const local = await loadLocalDataForMigration(scope);
     requireCurrentAuth(scope);
     if (hasMeaningfulData(local) || fallback.some(([, raw]) => raw !== null)) {
-      const merged = mergeData(envelope.data, local);
-      if (!isSameData(merged, envelope.data)) envelope = await saveCloudData(auth, merged, envelope.revision);
+      const resolved = resolveSyncConflict(envelope.data, local);
+      if (!isSameData(resolved, envelope.data)) envelope = await saveCloudData(auth, resolved, envelope.revision);
       clearSavedFallback(fallback);
       window.localStorage.removeItem(legacyToolsStorageKey);
     }

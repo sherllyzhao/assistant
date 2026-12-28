@@ -1,7 +1,15 @@
 import { useEffect, useRef } from "react";
 import { AlertTriangle, CheckCircle2, Cloud, HardDrive, RefreshCw } from "lucide-react";
 
-export function SyncStatusIndicator({ status, error = "", mode = "cloud", onModeChange, onRefresh }) {
+export function SyncStatusIndicator({
+  status,
+  error = "",
+  mode = "cloud",
+  conflictPolicy = "merge",
+  onModeChange,
+  onConflictPolicyChange,
+  onRefresh,
+}) {
   const detailsRef = useRef(null);
   const isLocal = mode === "local";
   const isReading = error === "正在读取云端数据…";
@@ -67,6 +75,33 @@ export function SyncStatusIndicator({ status, error = "", mode = "cloud", onMode
           <p className="sync-indicator-message">当前数据只保存在本机，不会上传云端。</p>
         ) : (
           <>
+            <strong>冲突处理</strong>
+            <div className="sync-mode-options" role="group" aria-label="选择冲突处理方式">
+              <button
+                className={`sync-mode-option${conflictPolicy === "local-wins" ? " is-active" : ""}`}
+                type="button"
+                aria-pressed={conflictPolicy === "local-wins"}
+                onClick={() => onConflictPolicyChange?.("local-wins")}
+              >
+                本地覆盖云端
+              </button>
+              <button
+                className={`sync-mode-option${conflictPolicy === "cloud-wins" ? " is-active" : ""}`}
+                type="button"
+                aria-pressed={conflictPolicy === "cloud-wins"}
+                onClick={() => onConflictPolicyChange?.("cloud-wins")}
+              >
+                云端覆盖本地
+              </button>
+              <button
+                className={`sync-mode-option${conflictPolicy === "merge" ? " is-active" : ""}`}
+                type="button"
+                aria-pressed={conflictPolicy === "merge"}
+                onClick={() => onConflictPolicyChange?.("merge")}
+              >
+                按时间合并
+              </button>
+            </div>
             <p>{hasError ? "同步失败，请重试" : isBusy ? (status.status === "conflict-resolving" ? "正在合并其他设备的更新" : "正在同步数据…") : isPending ? "本机修改等待同步" : status.lastSyncedAt ? "本机数据已同步至云端" : "等待首次同步"}</p>
             {message ? <p className="sync-indicator-message">{message}</p> : null}
             {status.lastSyncedAt ? <small>上次同步：{new Date(status.lastSyncedAt).toLocaleString("zh-CN")}</small> : null}

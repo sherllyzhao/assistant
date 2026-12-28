@@ -132,6 +132,7 @@ import {
   getAttachmentPreview,
   getGoogleCalendarStatus,
   getStoredAccount,
+  getSyncConflictPolicy,
   getSyncMode,
   getSyncDeviceId,
   getSyncStatus,
@@ -147,6 +148,7 @@ import {
   startGoogleCalendarOAuth,
   subscribeSyncStatus,
   setSyncMode,
+  setSyncConflictPolicy,
 } from "./lib/storage.js";
 import { createDataSession } from "./lib/dataSession.js";
 import { useDesktopStickies } from "./lib/useDesktopStickies.js";
@@ -455,6 +457,7 @@ function App() {
   const [desktopSession, setDesktopSession] = useState({ accountId: null, key: null });
   const reminderRuntime = useMemo(() => getReminderRuntime(window.sherlly), []);
   const [syncMode, setSyncModeState] = useState(() => getSyncMode());
+  const [syncConflictPolicy, setSyncConflictPolicyState] = useState(() => getSyncConflictPolicy());
   const cloudSyncEnabled = cloudSyncAvailable && syncMode === "cloud";
   const [account, setAccount] = useState(() => (cloudSyncEnabled ? getStoredAccount() : null));
   const [authMode, setAuthMode] = useState("login");
@@ -624,6 +627,23 @@ function App() {
     setSyncError("");
     setSyncStatus(getSyncStatus(mode === "cloud" ? account?.id : "guest"));
     setAccount(mode === "cloud" ? getStoredAccount() : null);
+  }
+
+  function handleSyncConflictPolicyChange(nextPolicy) {
+    if (nextPolicy === syncConflictPolicy) return;
+    const confirmation = nextPolicy === "local-wins"
+      ? "下次同步时，本机数据可能覆盖云端同一条数据。确定使用“本地覆盖云端”吗？"
+      : nextPolicy === "cloud-wins"
+        ? "下次同步时，云端数据可能覆盖本机待同步数据。确定使用“云端覆盖本地”吗？"
+        : "恢复按更新时间自动合并冲突，确定继续吗？";
+    if (!window.confirm(confirmation)) return;
+
+    const policy = setSyncConflictPolicy(nextPolicy);
+    setSyncConflictPolicyState(policy);
+    setSyncStatus((previous) => ({
+      ...previous,
+      message: "冲突处理策略已更新，下次刷新或同步时生效",
+    }));
   }
 
   async function refreshPage() {
@@ -3075,7 +3095,9 @@ function App() {
                 status={syncStatus}
                 error={syncError}
                 mode={syncMode}
+                conflictPolicy={syncConflictPolicy}
                 onModeChange={handleSyncModeChange}
+                onConflictPolicyChange={handleSyncConflictPolicyChange}
                 onRefresh={retryCloudSync}
               />
             ) : null}
