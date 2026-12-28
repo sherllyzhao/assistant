@@ -5,6 +5,7 @@ const MODES = ["normal", "fade", "ghost", "collapse"];
 const TITLE_HEIGHT = 43; // DIP, same as .sticky-titlebar in styles.css
 const LEAVE_DELAY = 500;
 const FADE_DURATION = 200;
+const PIN_REPAIR_DELAY = 5000;
 const EMPTY = { ready: false, scope: null, tasks: [], vaultItems: [], message: "正在连接主窗口…" };
 
 function restoreBounds(saved = {}, area, index = 0) {
@@ -29,6 +30,8 @@ function readDisplay(kind, state) {
 function createDisplayController(win, screen, kind, state) {
   let display = readDisplay(kind, state);
   let timer, outsideSince, expandedHeight;
+  let pinTimer;
+  let pinned = state?.alwaysOnTop !== false;
   let held = false;
   let ignoring = false;
   let opacity = 1;
@@ -87,16 +90,32 @@ function createDisplayController(win, screen, kind, state) {
 
   function stop() {
     clearTimeout(timer);
+    clearTimeout(pinTimer);
     outsideSince = undefined;
     fade = null;
+    pinTimer = undefined;
+  }
+  function schedulePinRepair() {
+    clearTimeout(pinTimer);
+    pinTimer = undefined;
+    if (!pinned || !win.isVisible() || win.isMinimized()) return;
+    pinTimer = setTimeout(() => {
+      pinTimer = undefined;
+      if (pinned && win.isVisible() && !win.isMinimized()) {
+        if (!win.isAlwaysOnTop()) win.setAlwaysOnTop(true);
+        schedulePinRepair();
+      }
+    }, PIN_REPAIR_DELAY);
+    pinTimer.unref?.();
   }
   function refresh() {
     stop();
     if (!win.isVisible() || win.isMinimized()) return;
+    schedulePinRepair();
     setIgnoring(false);
     setCollapsed(false);
     setOpacity(1);
-    if (!held && win.isAlwaysOnTop() && display.mode !== "normal" && !win.isMaximized() && !win.isFullScreen()) {
+    if (!held && pinned && win.isAlwaysOnTop() && display.mode !== "normal" && !win.isMaximized() && !win.isFullScreen()) {
       checkPointer();
     }
   }
@@ -114,6 +133,12 @@ function createDisplayController(win, screen, kind, state) {
   win.on("closed", stop);
   return {
     refresh, hold,
+    get pinned() { return pinned; },
+    setPinned(value) {
+      pinned = Boolean(value);
+      win.setAlwaysOnTop(pinned);
+      refresh();
+    },
     get display() { return display; },
     update(next) { display = readDisplay(kind, next); refresh(); },
     savedBounds() {
@@ -160,7 +185,7 @@ function createStickyWindows({ BrowserWindow, screen, ipcMain, statePath, window
   function persist(kind, win) {
     if (win.isDestroyed()) return;
     const controller = controllers.get(win);
-    const next = { ...controller.savedBounds(), alwaysOnTop: win.isAlwaysOnTop(), ...controller.display };
+    const next = { ...controller.savedBounds(), alwaysOnTop: controller.pinned, ...controller.display };
     // Programmatic collapse and expansion emit resize without changing the saved geometry.
     if (Object.keys(next).every((key) => saved[kind]?.[key] === next[key])) return true;
     try {
@@ -224,7 +249,8 @@ function createStickyWindows({ BrowserWindow, screen, ipcMain, statePath, window
     const kind = kindOf(event.sender);
     if (!kind) return null;
     const win = windows.get(kind);
-    return { snapshot: project(kind), alwaysOnTop: win.isAlwaysOnTop(), display: controllers.get(win).display };
+    const controller = controllers.get(win);
+    return { snapshot: project(kind), alwaysOnTop: controller.pinned, display: controller.display };
   });
   ipcMain.handle("sherlly:sticky-display", (event, next) => {
     const kind = kindOf(event.sender);
@@ -252,10 +278,10 @@ function createStickyWindows({ BrowserWindow, screen, ipcMain, statePath, window
     const kind = kindOf(event.sender);
     if (!kind) return false;
     const win = windows.get(kind);
-    win.setAlwaysOnTop(!win.isAlwaysOnTop());
-    controllers.get(win).refresh();
+    const controller = controllers.get(win);
+    controller.setPinned(!controller.pinned);
     persist(kind, win);
-    return win.isAlwaysOnTop();
+    return controller.pinned;
   });
   ipcMain.handle("sherlly:sticky-publish", (event, next) => {
     if (!isOwner(event.sender)) return false;

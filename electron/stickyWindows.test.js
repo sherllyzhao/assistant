@@ -106,6 +106,22 @@ describe("pinned sticky display", () => {
     vi.advanceTimersByTime(250); expect(win.opacity).toBe(1);
   });
 
+  it("repairs an unexpected native unpin without overriding an explicit unpin", () => {
+    const { win, sender, call, statePath } = open("tasks", { mode: "normal", alwaysOnTop: true });
+    win.top = false;
+    vi.advanceTimersByTime(4999);
+    expect(win.top).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(win.top).toBe(true);
+
+    call("sticky-pin", sender);
+    expect(win.top).toBe(false);
+    vi.advanceTimersByTime(5000);
+    expect(win.top).toBe(false);
+    win.emit("close", { preventDefault: vi.fn() });
+    expect(JSON.parse(fs.readFileSync(statePath, "utf8")).tasks.alwaysOnTop).toBe(false);
+  });
+
   it("leaves the ghost body click-through until the title bar is entered", () => {
     const { win, sender, cursor, call } = open("tasks", { mode: "ghost", opacity: 24 });
     vi.advanceTimersByTime(750);
@@ -123,7 +139,7 @@ describe("pinned sticky display", () => {
     call("sticky-pin", sender);
     vi.advanceTimersByTime(750); expect(win.ignoring).toBe(true);
     call("sticky-display", sender, { mode: "normal", opacity: 24 });
-    expect(win.ignoring).toBe(false); expect(win.opacity).toBe(1); expect(vi.getTimerCount()).toBe(0);
+    expect(win.ignoring).toBe(false); expect(win.opacity).toBe(1); expect(vi.getTimerCount()).toBe(1);
   });
 
   it("keeps the full height through collapse, hide, reuse, unpin and restart", () => {
