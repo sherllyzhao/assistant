@@ -17,6 +17,7 @@ const reminderMigrationStoragePrefix = "sherlly-assistant:reminders:migrated:v1"
 const authStorageKey = "sherlly-assistant:auth:v1";
 const deviceIdStorageKey = "sherlly-assistant:device:v1";
 const syncStateStoragePrefix = "sherlly-assistant:sync:v1";
+const syncModeStorageKey = "sherlly-assistant:sync-mode:v1";
 const legacyToolsStorageKey = "sherlly_tools_library";
 const syncStatusEventName = "sherlly:sync-status";
 const cloudApiBaseUrl = String(import.meta.env.VITE_SHERLLY_API_URL || "").replace(/\/+$/, "");
@@ -164,7 +165,17 @@ function normalizeAuthPayload(payload) {
 }
 
 export function isCloudSyncEnabled() {
-  return Boolean(cloudApiBaseUrl);
+  return Boolean(cloudApiBaseUrl) && getSyncMode() === "cloud";
+}
+
+export function getSyncMode() {
+  return window.localStorage.getItem(syncModeStorageKey) === "local" ? "local" : "cloud";
+}
+
+export function setSyncMode(mode) {
+  const nextMode = mode === "local" ? "local" : "cloud";
+  window.localStorage.setItem(syncModeStorageKey, nextMode);
+  return nextMode;
 }
 
 export function getTurnstileSiteKey() {
@@ -383,7 +394,7 @@ async function requestCloud(path, options = {}) {
 export async function uploadCloudAttachment(file, filename = "attachment") {
   const auth = getStoredAuth();
 
-  if (!cloudApiBaseUrl || !auth) {
+  if (!isCloudSyncEnabled() || !auth) {
     throw createAuthRequiredError();
   }
 
@@ -399,7 +410,7 @@ export async function uploadCloudAttachment(file, filename = "attachment") {
 }
 
 export async function requestCloudAi({ prompt, context = "" }) {
-  if (!cloudApiBaseUrl || !getStoredAuth()) {
+  if (!isCloudSyncEnabled() || !getStoredAuth()) {
     const error = new Error("云端 AI 不可用");
     error.code = "AI_UNAVAILABLE";
     throw error;
@@ -414,7 +425,7 @@ export async function requestCloudAi({ prompt, context = "" }) {
 }
 
 function ensureCloudIntegrationAvailable() {
-  if (!cloudApiBaseUrl || !getStoredAuth()) {
+  if (!isCloudSyncEnabled() || !getStoredAuth()) {
     throw createAuthRequiredError("请先登录云端账号，再连接 Google Calendar");
   }
 }
@@ -670,7 +681,7 @@ export async function logoutAccount() {
 }
 
 export async function loadAppData(scope, { allowFallback = true } = {}) {
-  if (!cloudApiBaseUrl) {
+  if (!isCloudSyncEnabled()) {
     const baseData = window.sherlly?.loadData
       ? await window.sherlly.loadData()
       : getFallbackData("guest");
@@ -722,7 +733,7 @@ export async function saveAppData(data, scope, baseRevision) {
   const validation = validateEmbeddedImageLimits(normalized);
   if (!validation.ok) throw Object.assign(new Error(validation.message), { code: validation.code, status: 413 });
 
-  if (!cloudApiBaseUrl) {
+  if (!isCloudSyncEnabled()) {
     if (window.sherlly?.saveData) await window.sherlly.saveData(normalized);
     else saveFallbackData("guest", normalized);
     return { data: normalized, revision: 0 };

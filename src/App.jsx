@@ -132,6 +132,7 @@ import {
   getAttachmentPreview,
   getGoogleCalendarStatus,
   getStoredAccount,
+  getSyncMode,
   getSyncDeviceId,
   getSyncStatus,
   isAuthRequiredError,
@@ -145,6 +146,7 @@ import {
   listGoogleCalendarEvents,
   startGoogleCalendarOAuth,
   subscribeSyncStatus,
+  setSyncMode,
 } from "./lib/storage.js";
 import { createDataSession } from "./lib/dataSession.js";
 import { useDesktopStickies } from "./lib/useDesktopStickies.js";
@@ -163,9 +165,12 @@ const filterOptions = [
   { value: "todo", label: "待办" },
   { value: "doing", label: "进行中" },
   { value: "waiting", label: "等待他人" },
+  { value: "pending_acceptance", label: "待验收" },
   { value: "deferred", label: "已延期" },
   { value: "done", label: "已完成" },
 ];
+
+const activeTaskBoardStatuses = ["todo", "doing", "waiting", "pending_acceptance"];
 
 const DONE_TASKS_PAGE_SIZE = 10;
 
@@ -211,7 +216,7 @@ const assistantQuestionPresets = [
   "长期没推进的任务有哪些？",
 ];
 
-const cloudSyncEnabled = Boolean(import.meta.env.VITE_SHERLLY_API_URL);
+const cloudSyncAvailable = Boolean(import.meta.env.VITE_SHERLLY_API_URL);
 const turnstileSiteKey = getTurnstileSiteKey();
 const REMINDER_ALERT_AUTO_DISMISS_MS = 5000;
 const CLOCK_TICK_MS = 60 * 1000;
@@ -449,6 +454,8 @@ function App() {
   const [data, displayData] = useState(initialData);
   const [desktopSession, setDesktopSession] = useState({ accountId: null, key: null });
   const reminderRuntime = useMemo(() => getReminderRuntime(window.sherlly), []);
+  const [syncMode, setSyncModeState] = useState(() => getSyncMode());
+  const cloudSyncEnabled = cloudSyncAvailable && syncMode === "cloud";
   const [account, setAccount] = useState(() => (cloudSyncEnabled ? getStoredAccount() : null));
   const [authMode, setAuthMode] = useState("login");
   const [authDraft, setAuthDraft] = useState({ username: "", password: "", displayName: "" });
@@ -606,6 +613,19 @@ function App() {
     });
   }
 
+  function handleSyncModeChange(nextMode) {
+    if (nextMode === syncMode) return;
+    if (nextMode === "local" && account && !window.confirm("切换为仅本地后，新修改不会上传云端。确定切换吗？")) {
+      return;
+    }
+
+    const mode = setSyncMode(nextMode);
+    setSyncModeState(mode);
+    setSyncError("");
+    setSyncStatus(getSyncStatus(mode === "cloud" ? account?.id : "guest"));
+    setAccount(mode === "cloud" ? getStoredAccount() : null);
+  }
+
   async function refreshPage() {
     if (pageRefreshPendingRef.current) return;
     const session = dataSessionRef.current;
@@ -690,7 +710,7 @@ function App() {
       session.close();
       dataSessionRef.current = null;
     };
-  }, [account?.id]);
+  }, [account?.id, cloudSyncEnabled]);
 
   async function saveRecurringReminder(draft) {
     const now = new Date().toISOString();
@@ -1153,6 +1173,30 @@ function App() {
     const pageStart = (currentDoneTasksPage - 1) * DONE_TASKS_PAGE_SIZE;
     return filteredTasks.slice(pageStart, pageStart + DONE_TASKS_PAGE_SIZE);
   }, [currentDoneTasksPage, filteredTasks, taskFilter]);
+
+  const taskBoardStatuses = useMemo(() => {
+    if (taskFilter === "active") {
+      return taskStatuses.filter((status) => activeTaskBoardStatuses.includes(status.value));
+    }
+
+    if (taskFilter === "all") {
+      return taskStatuses;
+    }
+
+    return taskStatuses.filter((status) => status.value === taskFilter);
+  }, [taskFilter]);
+
+  const tasksByBoardStatus = useMemo(() => {
+    const grouped = new Map(taskBoardStatuses.map((status) => [status.value, []]));
+
+    visibleTasks.forEach((task) => {
+      if (grouped.has(task.status)) {
+        grouped.get(task.status).push(task);
+      }
+    });
+
+    return grouped;
+  }, [taskBoardStatuses, visibleTasks]);
 
   useEffect(() => {
     setDoneTasksPage(1);
@@ -3026,8 +3070,14 @@ function App() {
           <p className="eyebrow">Sherlly Assistant</p>
           <div className="topbar-title-row">
             <h1>工作事项闭环</h1>
-            {cloudSyncEnabled && account ? (
-              <SyncStatusIndicator status={syncStatus} error={syncError} onRefresh={retryCloudSync} />
+            {cloudSyncAvailable ? (
+              <SyncStatusIndicator
+                status={syncStatus}
+                error={syncError}
+                mode={syncMode}
+                onModeChange={handleSyncModeChange}
+                onRefresh={retryCloudSync}
+              />
             ) : null}
           </div>
         </div>
@@ -3247,24 +3297,49 @@ function App() {
                 suggestions={scheduleSuggestions.suggestions}
               />
 
-              <div className="task-list">
+              <div
+                className={`task-board ${taskFilter === "done" ? "is-done-view" : ""}`}
+                aria-label="任务状态看板"
+                style={{ "--task-board-columns": taskBoardStatuses.length }}
+              >
                 {filteredTasks.length === 0 ? (
                   <EmptyState icon={<Inbox size={24} />} text="当前筛选下没有任务" />
                 ) : (
-                  visibleTasks.map((task) => (
-                    <TaskRow
-                      key={task.id}
-                      task={task}
-                      onCopy={copyTask}
-                      onEdit={editTask}
-                      onStatusChange={changeTaskStatus}
-                      onStart={startTask}
-                      onCompleteOnce={completeTaskOnce}
-                      onPreviewAttachment={previewAttachment}
-                      onDelete={deleteTask}
-                      now={currentTime}
-                    />
-                  ))
+                  taskBoardStatuses.map((status) => {
+                    const columnTasks = tasksByBoardStatus.get(status.value) || [];
+
+                    return (
+                      <section className={`task-board-column status-${status.value}`} key={status.value}>
+                        <header className="task-board-column-heading">
+                          <div>
+                            <span className="task-board-status-dot" aria-hidden="true" />
+                            <h3>{status.label}</h3>
+                          </div>
+                          <strong>{columnTasks.length}</strong>
+                        </header>
+                        <div className="task-board-column-list">
+                          {columnTasks.length === 0 ? (
+                            <p className="task-board-empty">暂无任务</p>
+                          ) : (
+                            columnTasks.map((task) => (
+                              <TaskRow
+                                key={task.id}
+                                task={task}
+                                onCopy={copyTask}
+                                onEdit={editTask}
+                                onStatusChange={changeTaskStatus}
+                                onStart={startTask}
+                                onCompleteOnce={completeTaskOnce}
+                                onPreviewAttachment={previewAttachment}
+                                onDelete={deleteTask}
+                                now={currentTime}
+                              />
+                            ))
+                          )}
+                        </div>
+                      </section>
+                    );
+                  })
                 )}
               </div>
 
@@ -6346,7 +6421,7 @@ function TaskRow({
           </button>
         ) : (
           <button type="button" onClick={() => onStart(task)}>
-            开始执行
+            {task.status === "done" ? "重新开始" : "开始执行"}
           </button>
         )}
         {!isDeferred && isScheduledTask ? (

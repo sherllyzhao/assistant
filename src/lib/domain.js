@@ -2,6 +2,7 @@ export const taskStatuses = [
   { value: "todo", label: "待办" },
   { value: "doing", label: "进行中" },
   { value: "waiting", label: "等待他人" },
+  { value: "pending_acceptance", label: "待验收" },
   { value: "deferred", label: "已延期" },
   { value: "done", label: "已完成" },
   { value: "cancelled", label: "已取消" },

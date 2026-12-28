@@ -59,6 +59,7 @@
 | 待办 todo | 琥珀 | `#92400E` / `#FEF3C7` |
 | 进行中 doing | 靛蓝 | `--accent-strong` / `#E0E7FF` |
 | 等待 waiting | 灰 | `#4B5563` / `#F3F4F6` |
+| 待验收 pending_acceptance | 青蓝 | `#155E75` / `#CFFAFE` |
 | 完成 done | 祖母绿 | `--success` / `#D1FAE5` |
 | 取消 cancelled | 灰 | `--muted` / `#F3F4F6` |
 | 高优先级 / 逾期 | 玫红 | `--danger` / `--danger-soft` |
