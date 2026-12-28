@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, ClipboardList, Copy, LockKeyhole, Pin, PinOff, Plus, Search, ShieldCheck, SlidersHorizontal, X } from "lucide-react";
-import { createId, formatDateTime, getPriorityMeta, getStatusMeta, getVaultCategoryMeta, normalizeVaultPlaintext } from "../lib/domain.js";
+import { createId, formatDateTime, getPriorityMeta, getStatusMeta, getVaultCategoryMeta, normalizeVaultPlaintext, taskStatuses } from "../lib/domain.js";
 import { decryptVaultPayload } from "../lib/vaultCrypto.js";
 
 const EMPTY = { ready: false, scope: null, tasks: [], vaultItems: [], message: "正在连接主窗口…" };
@@ -142,6 +142,18 @@ export function DesktopSticky({ kind }) {
     finally { setBusy(false); }
   }
 
+  async function updateTaskStatus(id, nextStatus) {
+    if (busy) return;
+    setBusy(true); setStatus("");
+    const scope = snapshotRef.current.scope;
+    try {
+      const result = await runCommand({ type: "update-task-status", id, status: nextStatus });
+      if (scope === snapshotRef.current.scope) setStatus(result.pending ? "已保存在本机，等待云端同步" : `状态已更新为${getStatusMeta(nextStatus).label}`);
+    } catch (error) {
+      if (scope === snapshotRef.current.scope) setStatus(error.message);
+    } finally { setBusy(false); }
+  }
+
   function lockItem(id) {
     epoch.current += 1;
     setUnlocking("");
@@ -246,9 +258,14 @@ export function DesktopSticky({ kind }) {
               {isVault && !query && <button type="button" className="sticky-text-button" onClick={() => openMain()}>去主窗口新增</button>}</div>}
             {items.map((item) => !isVault ? <article className="sticky-task-card" key={item.id}>
               <button type="button" className="sticky-complete" disabled={busy} aria-label={`完成任务：${item.title}`} title="标记完成" onClick={() => completeTask(item.id)}><Check size={13} /></button>
-              <button type="button" className="sticky-task-detail" onClick={() => openMain(item.id)}><span className="sticky-item-title">{item.title}</span>
-                <span className="sticky-task-meta"><span className={`sticky-priority priority-${item.priority}`}>{getPriorityMeta(item.priority).label}</span><span>{getStatusMeta(item.status).label}</span>
-                  {item.dueAt && <span>{formatDateTime(item.dueAt)}</span>}</span></button>
+              <div className="sticky-task-body">
+                <button type="button" className="sticky-task-detail" onClick={() => openMain(item.id)}><span className="sticky-item-title">{item.title}</span>
+                  <span className="sticky-task-meta"><span className={`sticky-priority priority-${item.priority}`}>{getPriorityMeta(item.priority).label}</span>
+                    {item.dueAt && <span>{formatDateTime(item.dueAt)}</span>}</span></button>
+                <select className="sticky-status-select" value={item.status} disabled={busy} aria-label={`修改任务状态：${item.title}`} onChange={(event) => updateTaskStatus(item.id, event.target.value)}>
+                  {taskStatuses.map((taskStatus) => <option key={taskStatus.value} value={taskStatus.value}>{taskStatus.label}</option>)}
+                </select>
+              </div>
             </article> : <article className="sticky-vault-card" key={item.id}>
               <div className="sticky-vault-heading"><span className="sticky-vault-icon"><LockKeyhole size={16} /></span><div><h2>{item.title}</h2><span>{getVaultCategoryMeta(item.category).label}</span></div>
                 <button type="button" className="sticky-text-button" disabled={Boolean(unlocking) || (!unlocked[item.id] && !password)}

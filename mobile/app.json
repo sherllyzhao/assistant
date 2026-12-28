@@ -2,7 +2,7 @@
   "expo": {
     "name": "Sherlly Assistant",
     "slug": "sherlly-assistant",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "scheme": "sherlly",
     "userInterfaceStyle": "light",
@@ -16,6 +16,7 @@
     },
     "android": {
       "package": "com.sherlly.assistant.mobile",
+      "versionCode": 2,
       "permissions": [
         "READ_CALENDAR",
         "WRITE_CALENDAR",
@@ -25,6 +26,7 @@
       ]
     },
     "plugins": [
+      "./plugins/withV1Signing",
       "expo-calendar",
       "expo-notifications",
       "expo-secure-store"

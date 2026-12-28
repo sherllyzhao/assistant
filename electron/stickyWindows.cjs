@@ -271,7 +271,7 @@ function createStickyWindows({ BrowserWindow, screen, ipcMain, statePath, window
   });
   ipcMain.handle("sherlly:sticky-command", (event, { scope, command } = {}) => {
     const kind = kindOf(event.sender);
-    const allowed = kind === "tasks" ? ["add-task", "complete-task"] : kind === "vault" ? ["vault-audit"] : [];
+    const allowed = kind === "tasks" ? ["add-task", "complete-task", "update-task-status"] : kind === "vault" ? ["vault-audit"] : [];
     if (!allowed.includes(command?.type) || !snapshot.ready || scope !== snapshot.scope) {
       return { ok: false, message: "数据尚未就绪或账号已变化，请稍后重试" };
     }

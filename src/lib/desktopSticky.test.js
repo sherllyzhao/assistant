@@ -50,11 +50,22 @@ describe("desktop sticky commands", () => {
     expect(next.logs[0].action).toBe("完成任务");
     expect(applyStickyCommand(next, { type: "complete-task", id: "task_old" }, now)).toEqual(next);
   });
+  it("updates a task status and follows the main window completion rules", () => {
+    const data = makeData();
+    const deferred = applyStickyCommand(data, { type: "update-task-status", id: "task_old", status: "deferred" }, now);
+    expect(deferred.tasks[0]).toMatchObject({ status: "deferred", completedAt: "", updatedAt: now.toISOString() });
+    expect(deferred.logs[0]).toMatchObject({ action: "修改任务", taskId: "task_old" });
+
+    const done = applyStickyCommand(deferred, { type: "update-task-status", id: "task_old", status: "done" }, now);
+    expect(done.tasks[0]).toMatchObject({ status: "done", completedAt: now.toISOString() });
+    expect(done.logs.at(-1).action).toBe("完成任务");
+  });
   it("rejects deleted tasks, invalid titles and unknown commands", () => {
     expect(() => applyStickyCommand(makeData(), { type: "complete-task", id: "missing" })).toThrow();
     expect(() => applyStickyCommand(makeData(), { type: "add-task", id: "task_a", title: " " })).toThrow();
     expect(() => applyStickyCommand(makeData(), { type: "add-task", id: "task_a", title: "a".repeat(501) })).toThrow();
     expect(() => applyStickyCommand(makeData(), { type: "add-task", id: "../bad", title: "a" })).toThrow();
+    expect(() => applyStickyCommand(makeData(), { type: "update-task-status", id: "task_old", status: "unknown" })).toThrow();
     expect(() => applyStickyCommand(makeData(), { type: "save-data", data: {} })).toThrow();
   });
   it("writes an audit record without accepting sensitive log text from a window", () => {

@@ -1,5 +1,5 @@
 import {
-  createLog, createTask, emptyTaskDraft, isActiveTask, normalizeVaultItem,
+  createLog, createTask, emptyTaskDraft, isActiveTask, normalizeVaultItem, taskStatuses,
 } from "./domain.js";
 
 // Only this projection crosses windows. Never include settings, tokens, passwords or unlocked values.
@@ -36,6 +36,22 @@ export function applyStickyCommand(current, command, now = new Date()) {
     const next = { ...task, status: "done", completedAt: now.toISOString(), updatedAt: now.toISOString() };
     return { ...current, tasks: current.tasks.map((item) => item.id === next.id ? next : item),
       logs: [...current.logs, createLog("完成任务", next, "桌面便签标记完成", now)] };
+  }
+  if (command?.type === "update-task-status") {
+    const task = current.tasks.find((item) => item.id === command.id);
+    const status = String(command.status || "");
+    if (!task) throw new Error("任务已不存在，请刷新后重试");
+    if (!taskStatuses.some((item) => item.value === status)) throw new Error("不支持的任务状态");
+    if (task.status === status) return { ...current };
+    const next = {
+      ...task,
+      status,
+      completedAt: status === "done" ? task.completedAt || now.toISOString() : "",
+      updatedAt: now.toISOString(),
+    };
+    const action = status === "done" ? "完成任务" : status === "cancelled" ? "删除任务" : "修改任务";
+    return { ...current, tasks: current.tasks.map((item) => item.id === next.id ? next : item),
+      logs: [...current.logs, createLog(action, next, `桌面便签将状态变更为${taskStatuses.find((item) => item.value === status).label}`, now)] };
   }
   if (command?.type === "vault-audit") {
     const item = current.vaultItems.find((entry) => entry.id === command.id);
