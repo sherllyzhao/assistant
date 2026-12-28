@@ -630,7 +630,10 @@ function App() {
   }
 
   function handleSyncConflictPolicyChange(nextPolicy) {
-    if (nextPolicy === syncConflictPolicy) return;
+    if (nextPolicy === syncConflictPolicy) {
+      if (syncError && syncError !== "正在读取云端数据…") retryCloudSync();
+      return;
+    }
     const confirmation = nextPolicy === "local-wins"
       ? "下次同步时，本机数据可能覆盖云端同一条数据。确定使用“本地覆盖云端”吗？"
       : nextPolicy === "cloud-wins"
@@ -642,8 +645,17 @@ function App() {
     setSyncConflictPolicyState(policy);
     setSyncStatus((previous) => ({
       ...previous,
-      message: "冲突处理策略已更新，下次刷新或同步时生效",
+      message: "冲突处理策略已更新，正在重试同步",
     }));
+
+    const session = dataSessionRef.current;
+    if (!session) return;
+    setSyncError("正在读取云端数据…");
+    session.refresh().then(() => {
+      if (dataSessionRef.current === session) setSyncError("");
+    }).catch((error) => {
+      if (dataSessionRef.current === session) handleSyncError(error);
+    });
   }
 
   async function refreshPage() {

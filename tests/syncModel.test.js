@@ -330,6 +330,29 @@ describe("account data sync", () => {
     expect(storage.getItem(key)).toBeTruthy();
   });
 
+  it("adds deletion tombstones when local-wins removes cloud records", async () => {
+    api.setSyncConflictPolicy("local-wins");
+    const cloud = normalizeSyncData({ tasks: [{ id: "cloud-task", updatedAt: "2026-12-10T10:00:00.000Z" }] });
+    const local = normalizeSyncData({ tasks: [{ id: "local-task", updatedAt: "2026-12-11T10:00:00.000Z" }] });
+
+    fetchMock.mockResolvedValueOnce(json(snapshot(7, cloud)))
+      .mockResolvedValueOnce(json({ envelope: snapshot(8, cloud) }, 409))
+      .mockImplementationOnce(async (_url, options) => {
+        const payload = JSON.parse(options.body);
+        return json(snapshot(9, payload.data));
+      });
+
+    await session.refresh();
+    await expect(session.edit(local)).resolves.toMatchObject({ revision: 9 });
+
+    const retryPayload = JSON.parse(fetchMock.mock.calls[2][1].body);
+    expect(retryPayload.baseRevision).toBe(8);
+    expect(retryPayload.data.tasks).toEqual(local.tasks);
+    expect(retryPayload.data.tombstones).toEqual([
+      expect.objectContaining({ entityType: "tasks", entityId: "cloud-task" }),
+    ]);
+  });
+
   it("keeps local edits during a poll and applies the merged write result", async () => {
     const edited = normalizeSyncData({ tasks: [{ id: "existing" }, { id: "local" }] });
     const cloud = normalizeSyncData({ tasks: [{ id: "existing" }, { id: "remote" }] });

@@ -1,7 +1,9 @@
 import { DEFAULT_FTP_CLIENT_PATH } from "./domain.js";
 import {
   SYNC_SCHEMA_VERSION,
+  createTombstone,
   mergeSyncData,
+  missingSyncRecords,
   normalizeSyncData,
   parseSyncSnapshot,
   parseSyncWriteResponse,
@@ -348,7 +350,20 @@ export function isSameData(left, right) {
 function resolveSyncConflict(cloudData, localData) {
   const policy = getSyncConflictPolicy();
 
-  if (policy === "local-wins") return normalizeData(localData);
+  if (policy === "local-wins") {
+    const resolved = normalizeData(localData);
+    const missing = missingSyncRecords(normalizeData(cloudData), resolved);
+
+    if (!missing.length) return resolved;
+
+    return normalizeData({
+      ...resolved,
+      tombstones: [
+        ...resolved.tombstones,
+        ...missing.map(({ entityType, entityId }) => createTombstone(entityType, entityId, getSyncDeviceId())),
+      ],
+    });
+  }
   if (policy === "cloud-wins") return normalizeData(cloudData);
   return mergeData(cloudData, localData);
 }
