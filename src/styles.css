@@ -3707,6 +3707,8 @@ textarea:focus {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 7px;
+    padding-left: 0;
+    border-left: 0;
   }
 
   .task-actions select {
@@ -4608,7 +4610,7 @@ body {
 }
 
 .task-list {
-  gap: 8px;
+  gap: 10px;
 }
 
 .task-pagination {
@@ -4634,33 +4636,35 @@ body {
 }
 
 .task-row {
-  padding: 15px 16px;
+  position: relative;
+  padding: 17px 18px 16px;
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-left: 3px solid #cfcfca;
-  border-radius: 9px;
-  box-shadow: none;
+  border: 1px solid rgba(17, 24, 39, 0.13);
+  border-left: 6px solid #9ca3af;
+  border-radius: 10px;
+  box-shadow: 0 3px 10px rgba(17, 24, 39, 0.05);
 }
 
 .task-row:hover,
 .task-row:focus-within {
-  border-color: #c9c9c3;
-  box-shadow: var(--shadow-sm);
+  border-color: rgba(var(--accent-rgb), 0.42);
+  box-shadow: 0 8px 20px rgba(17, 24, 39, 0.09);
+  transform: translateY(-1px);
 }
 
 .task-row.priority-high {
-  border-left-color: #2c2c29;
+  border-left-color: var(--danger);
 }
 
 .task-title-line h3 {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 700;
 }
 
 .priority-dot {
-  width: 7px;
-  height: 7px;
-  background: #b5b5af;
+  width: 9px;
+  height: 9px;
+  background: currentColor;
 }
 
 .task-meta,
@@ -4668,11 +4672,95 @@ body {
   color: var(--muted);
 }
 
+.task-row.status-todo {
+  background: linear-gradient(105deg, #fff8e7 0%, #fffdfa 42%, #ffffff 100%);
+  border-color: rgba(217, 119, 6, 0.38);
+  border-left-color: #d97706;
+}
+
+.task-row.status-doing {
+  background: linear-gradient(105deg, #f0f3ff 0%, #fbfcff 42%, #ffffff 100%);
+  border-color: rgba(var(--accent-rgb), 0.4);
+  border-left-color: var(--accent);
+}
+
+.task-row.status-waiting,
+.task-row.status-deferred {
+  background: linear-gradient(105deg, #f3f4f6 0%, #fbfbfc 42%, #ffffff 100%);
+  border-color: rgba(107, 114, 128, 0.34);
+  border-left-color: #6b7280;
+}
+
+.task-row.status-done {
+  background: linear-gradient(105deg, #effaf5 0%, #fbfefc 42%, #ffffff 100%);
+  border-color: rgba(4, 120, 87, 0.28);
+  border-left-color: var(--success);
+}
+
+.task-row.status-cancelled {
+  background: #f7f7f8;
+  border-color: rgba(107, 114, 128, 0.24);
+  border-left-color: #9ca3af;
+}
+
+.task-row.is-overdue {
+  background: linear-gradient(105deg, #fff1f2 0%, #fffafa 42%, #ffffff 100%);
+  border-color: rgba(var(--danger-rgb), 0.42);
+  border-left-color: var(--danger);
+}
+
+.task-meta {
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.task-meta span,
+.tag-list span {
+  min-height: 26px;
+  padding: 0 9px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(17, 24, 39, 0.08);
+}
+
+.task-meta .task-status-pill {
+  border-color: currentColor;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.06);
+}
+
+.task-actions {
+  align-self: stretch;
+  padding-left: 14px;
+  border-left: 1px solid rgba(17, 24, 39, 0.1);
+}
+
 .task-actions select,
 .task-actions button {
   min-height: 34px;
   border-radius: 6px;
   font-size: 12px;
+}
+
+.task-actions select {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(17, 24, 39, 0.16);
+  font-weight: 600;
+}
+
+.task-actions button:not(.icon-button) {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-color: rgba(var(--accent-rgb), 0.28);
+  font-weight: 650;
+}
+
+.task-actions button:not(.icon-button):hover {
+  background: #e0e7ff;
+  border-color: var(--accent);
+}
+
+.task-actions .icon-button {
+  background: rgba(255, 255, 255, 0.82);
+  border-color: rgba(17, 24, 39, 0.14);
 }
 
 .task-form {
