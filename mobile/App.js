@@ -37,7 +37,15 @@ import {
 import { createTombstone } from "../src/lib/syncModel.js";
 import { addTaskToCalendar, requestCalendarPermission } from "./src/lib/calendar.js";
 import { clearStoredAuth } from "./src/lib/authStorage.js";
-import { getStoredAuth, loadCurrentData, login, register, saveCurrentData } from "./src/lib/api.js";
+import {
+  getStoredAuth,
+  getSyncConflictPolicy,
+  loadCurrentData,
+  login,
+  register,
+  saveCurrentData,
+  setSyncConflictPolicy,
+} from "./src/lib/api.js";
 import { configureNotificationChannel, requestNotificationPermission, scheduleTaskNotifications } from "./src/lib/notifications.js";
 import { encryptVaultPayload, decryptVaultPayload } from "../src/lib/vaultCrypto.js";
 import { colors, styles } from "./src/mobileStyles.js";
@@ -90,6 +98,7 @@ function AppContent() {
   const [auth, setAuth] = useState(null);
   const [data, setData] = useState(emptyData);
   const [revision, setRevision] = useState(null);
+  const [syncConflictPolicy, setSyncConflictPolicyState] = useState("merge");
   const [screen, setScreen] = useState("home");
   const [editorTask, setEditorTask] = useState(null);
   const [booting, setBooting] = useState(true);
@@ -100,8 +109,13 @@ function AppContent() {
 
   useEffect(() => {
     let mounted = true;
-    Promise.all([getStoredAuth(), configureNotificationChannel()])
-      .then(async ([storedAuth]) => { if (!mounted) return; setAuth(storedAuth); if (storedAuth) await refreshData(); })
+    Promise.all([getStoredAuth(), configureNotificationChannel(), getSyncConflictPolicy()])
+      .then(async ([storedAuth, _notificationResult, storedPolicy]) => {
+        if (!mounted) return;
+        setAuth(storedAuth);
+        setSyncConflictPolicyState(storedPolicy);
+        if (storedAuth) await refreshData();
+      })
       .catch((error) => mounted && setMessage(error.message))
       .finally(() => mounted && setBooting(false));
     return () => { mounted = false; };
@@ -126,8 +140,15 @@ function AppContent() {
     if (revision === null) throw new Error("请先同步账号数据");
     setBusy(true); setMessage("");
     try {
-      const envelope = await saveCurrentData(normalizeSyncData(nextData), revision);
+      const envelope = await saveCurrentData(normalizeSyncData(nextData), revision, { conflictPolicy: syncConflictPolicy });
       setData(envelope.data); setRevision(envelope.revision);
+      if (envelope.resolution === "cloud-wins") {
+        setMessage("检测到云端更新，已保留云端版本");
+      } else if (envelope.resolution === "local-wins") {
+        setMessage("检测到云端更新，已按本地覆盖云端重试同步");
+      } else if (envelope.resolution === "merge") {
+        setMessage("检测到云端更新，已合并后重试同步");
+      }
       await Promise.all((envelope.data.tasks || []).filter(isActiveTask).map((task) => scheduleTaskNotifications(task).catch(() => [])));
       return envelope.data;
     } catch (error) { setMessage(error.message); throw error; } finally { setBusy(false); }
@@ -172,6 +193,17 @@ function AppContent() {
 
   async function logout() { await clearStoredAuth(); setAuth(null); setData(emptyData); setRevision(null); }
 
+  async function handleConflictPolicyChange(nextPolicy) {
+    const normalizedPolicy = await setSyncConflictPolicy(nextPolicy);
+    setSyncConflictPolicyState(normalizedPolicy);
+    try {
+      await refreshData();
+      setMessage("冲突处理策略已更新，正在同步最新数据");
+    } catch (error) {
+      setMessage(error.message);
+    }
+  }
+
   if (booting) return <LoadingView />;
   if (!auth) return <AuthScreen busy={busy} message={message} onSubmit={handleAuth} />;
   const title = screen === "home" ? "今日工作台" : screen === "tasks" ? "任务看板" : moduleTitles[screen] || "更多功能";
@@ -191,7 +223,7 @@ function AppContent() {
       {screen === "tools" ? <ToolsScreen tools={data.tools} onSave={async (tool, existing) => { const now = new Date().toISOString(); const next = { ...existing, id: existing?.id || createId("tool"), name: tool.name.trim(), path: tool.path.trim(), description: tool.description.trim(), category: tool.category, createdAt: existing?.createdAt || now, updatedAt: now }; await persistData({ ...data, tools: existing ? data.tools.map((item) => item.id === next.id ? next : item) : [next, ...data.tools] }); }} onDelete={(tool) => persistData({ ...data, tools: data.tools.filter((item) => item.id !== tool.id), tombstones: [...data.tombstones, createTombstone("tools", tool.id, "mobile")] })} /> : null}
       {screen === "connections" ? <ConnectionsScreen settings={data.settings} onChange={(settings) => persistData({ ...data, settings })} /> : null}
       {screen === "reminders" ? <RemindersScreen reminders={data.reminders} onSave={async (draft, existing) => { const now = new Date().toISOString(); const next = { ...existing, id: existing?.id || createId("reminder"), title: draft.title.trim(), time: draft.time, days: draft.days, enabled: draft.enabled !== false, repeatEnabled: draft.repeatEnabled !== false, createdAt: existing?.createdAt || now, updatedAt: now }; await persistData({ ...data, reminders: existing ? data.reminders.map((item) => item.id === next.id ? next : item) : [next, ...data.reminders] }); }} onDelete={(reminder) => persistData({ ...data, reminders: data.reminders.filter((item) => item.id !== reminder.id), tombstones: [...data.tombstones, createTombstone("reminders", reminder.id, "mobile")] })} /> : null}
-      {screen === "profile" ? <ProfileScreen auth={auth} revision={revision} onRefresh={async () => { try { await refreshData(); setMessage("同步完成"); } catch (error) { setMessage(error.message); } }} onNotifications={async () => { const permission = await requestNotificationPermission(); Alert.alert("通知权限", permission.granted ? "已允许任务提醒" : "通知权限未开启"); }} onCalendar={async () => { const permission = await requestCalendarPermission(); Alert.alert("日历权限", permission.granted ? "已允许写入手机日历" : "日历权限未开启"); }} onLogout={logout} /> : null}
+      {screen === "profile" ? <ProfileScreen auth={auth} revision={revision} conflictPolicy={syncConflictPolicy} onConflictPolicyChange={handleConflictPolicyChange} onRefresh={async () => { try { await refreshData(); setMessage("同步完成"); } catch (error) { setMessage(error.message); } }} onNotifications={async () => { const permission = await requestNotificationPermission(); Alert.alert("通知权限", permission.granted ? "已允许任务提醒" : "通知权限未开启"); }} onCalendar={async () => { const permission = await requestCalendarPermission(); Alert.alert("系统日历", permission.granted ? "已允许写入手机日历" : "日历权限未开启"); }} onLogout={logout} /> : null}
     </View>
     <View style={styles.tabBar}><TabButton label="首页" active={screen === "home"} onPress={() => setScreen("home")} /><TabButton label="任务" active={screen === "tasks"} onPress={() => setScreen("tasks")} /><Pressable style={styles.addButton} onPress={() => setEditorTask({})} accessibilityLabel="新增任务"><Text style={styles.addButtonText}>+</Text></Pressable><TabButton label="更多" active={screen === "more"} onPress={() => setScreen("more")} /><TabButton label="设置" active={screen === "profile"} onPress={() => setScreen("profile")} /></View>
     {editorTask ? <TaskEditor task={editorTask.id ? getTaskDraft(editorTask) : null} onClose={() => setEditorTask(null)} onSave={saveTask} /> : null}

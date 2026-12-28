@@ -1,10 +1,17 @@
-import { parseSyncSnapshot, parseSyncWriteResponse } from "../../../src/lib/syncModel.js";
+import {
+  createTombstone,
+  mergeSyncData,
+  missingSyncRecords,
+  parseSyncSnapshot,
+  parseSyncWriteResponse,
+} from "../../../src/lib/syncModel.js";
 import Constants from "expo-constants";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { normalizeSyncData, SYNC_SCHEMA_VERSION } from "./shared.js";
 import { clearStoredAuth, getStoredAuth, saveStoredAuth } from "./authStorage.js";
 
 const DEVICE_ID_KEY = "sherlly.mobile.device-id.v1";
+const SYNC_CONFLICT_POLICY_KEY = "sherlly.mobile.sync-conflict-policy.v1";
 const apiUrl = String(process.env.EXPO_PUBLIC_API_URL || Constants.expoConfig?.extra?.apiUrl || "")
   .trim()
   .replace(/\/$/, "");
@@ -121,20 +128,63 @@ export async function loadCurrentData() {
   return parseSyncSnapshot(unwrapEnvelope(await request("/api/data")));
 }
 
-export async function saveCurrentData(data, baseRevision) {
+export async function getSyncConflictPolicy() {
+  const policy = await AsyncStorage.getItem(SYNC_CONFLICT_POLICY_KEY);
+  return ["local-wins", "cloud-wins", "merge"].includes(policy) ? policy : "merge";
+}
+
+export async function setSyncConflictPolicy(policy) {
+  const nextPolicy = ["local-wins", "cloud-wins", "merge"].includes(policy) ? policy : "merge";
+  await AsyncStorage.setItem(SYNC_CONFLICT_POLICY_KEY, nextPolicy);
+  return nextPolicy;
+}
+
+async function putCurrentData(data, baseRevision) {
   if (!Number.isSafeInteger(baseRevision) || baseRevision < 0) throw new Error("请先刷新账号数据再保存");
-  const outgoing = normalizeSyncData(data);
   const envelope = await request("/api/data", {
     method: "PUT",
     body: JSON.stringify({
       schemaVersion: SYNC_SCHEMA_VERSION,
       baseRevision,
       deviceId: await getDeviceId(),
-      data: outgoing,
+      data,
     }),
   });
 
-  return parseSyncWriteResponse(unwrapEnvelope(envelope), outgoing, baseRevision, { allowLegacy: baseRevision === 0 });
+  return parseSyncWriteResponse(unwrapEnvelope(envelope), data, baseRevision, { allowLegacy: baseRevision === 0 });
+}
+
+export async function saveCurrentData(data, baseRevision, { conflictPolicy = "merge" } = {}) {
+  const outgoing = normalizeSyncData(data);
+
+  try {
+    return await putCurrentData(outgoing, baseRevision);
+  } catch (error) {
+    if (error.status !== 409) throw error;
+
+    const current = await loadCurrentData();
+    if (conflictPolicy === "cloud-wins") {
+      return { ...current, resolution: "cloud-wins" };
+    }
+
+    const resolved = conflictPolicy === "local-wins"
+      ? (() => {
+        const missing = missingSyncRecords(current.data, outgoing);
+        return normalizeSyncData({
+          ...outgoing,
+          tombstones: [
+            ...outgoing.tombstones,
+            ...missing.map(({ entityType, entityId }) => createTombstone(entityType, entityId, "mobile")),
+          ],
+        });
+      })()
+      : mergeSyncData(current.data, outgoing);
+
+    return {
+      ...(await putCurrentData(resolved, current.revision)),
+      resolution: conflictPolicy,
+    };
+  }
 }
 
 export { getStoredAuth };
