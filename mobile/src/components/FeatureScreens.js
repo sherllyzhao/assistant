@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
 import {
   createAiWorkspaceAnswer,
@@ -12,6 +12,9 @@ import {
   toolCategories,
 } from "../lib/shared.js";
 import { colors, styles } from "../mobileStyles.js";
+import { cancelPunchNotifications, schedulePunchNotifications } from "../lib/notifications.js";
+import { createPunchSnapshot, getBeijingCalendar, normalizePunchSettings, PUNCH_LABELS, queryPunches } from "../lib/punchReminders.js";
+import { clearPunchStorage, loadPunchCredentials, loadPunchSettings, savePunchCredentials, savePunchSettings } from "../lib/punchStorage.js";
 
 const moduleCards = [
   ["assistant", "AI工作台", "本地任务分析"], ["memory", "长期记忆", "统计与整理"], ["vault", "安全速记", "加密保存"],
@@ -92,7 +95,107 @@ export function ConnectionsScreen({ settings, onChange }) {
 
 export function RemindersScreen({ reminders, onSave, onDelete }) {
   const [editor, setEditor] = useState(null);
-  return <ScrollView contentContainerStyle={styles.page}><View style={styles.homeTitleRow}><View><Text style={styles.screenTitle}>每日提醒</Text><Text style={styles.muted}>提醒定义会同步到账号数据</Text></View><Pressable style={styles.smallButton} onPress={() => setEditor({})}><Text style={styles.smallButtonText}>新增</Text></Pressable></View>{reminders.map((reminder) => <View key={reminder.id} style={styles.panel}><Text style={styles.panelTitle}>{reminder.title}</Text><Text style={styles.bodyText}>{reminder.time} · {reminder.days.map((day) => ["日", "一", "二", "三", "四", "五", "六"][day]).join("、")}</Text><View style={styles.taskActions}><Pressable style={styles.actionButton} onPress={() => setEditor(reminder)}><Text style={styles.actionText}>编辑</Text></Pressable><Pressable style={styles.actionButton} onPress={() => onSave({ ...reminder, enabled: !reminder.enabled }, reminder)}><Text style={styles.actionText}>{reminder.enabled ? "停用" : "启用"}</Text></Pressable><Pressable style={[styles.actionButton, styles.dangerButton]} onPress={() => onDelete(reminder)}><Text style={styles.dangerText}>删除</Text></Pressable></View></View>)}{!reminders.length ? <EmptyBlock text="还没有每日提醒" /> : null}{editor ? <ReminderEditor reminder={editor.id ? editor : null} onClose={() => setEditor(null)} onSave={async (draft) => { await onSave(draft, editor.id ? editor : null); setEditor(null); }} /> : null}</ScrollView>;
+  return <ScrollView contentContainerStyle={styles.page}><View style={styles.homeTitleRow}><View><Text style={styles.screenTitle}>每日提醒</Text><Text style={styles.muted}>提醒定义会同步到账号数据</Text></View><Pressable style={styles.smallButton} onPress={() => setEditor({})}><Text style={styles.smallButtonText}>新增</Text></Pressable></View><PunchRemindersPanel />{reminders.map((reminder) => <View key={reminder.id} style={styles.panel}><Text style={styles.panelTitle}>{reminder.title}</Text><Text style={styles.bodyText}>{reminder.time} · {reminder.days.map((day) => ["日", "一", "二", "三", "四", "五", "六"][day]).join("、")}</Text><View style={styles.taskActions}><Pressable style={styles.actionButton} onPress={() => setEditor(reminder)}><Text style={styles.actionText}>编辑</Text></Pressable><Pressable style={styles.actionButton} onPress={() => onSave({ ...reminder, enabled: !reminder.enabled }, reminder)}><Text style={styles.actionText}>{reminder.enabled ? "停用" : "启用"}</Text></Pressable><Pressable style={[styles.actionButton, styles.dangerButton]} onPress={() => onDelete(reminder)}><Text style={styles.dangerText}>删除</Text></Pressable></View></View>)}{!reminders.length ? <EmptyBlock text="还没有每日提醒" /> : null}{editor ? <ReminderEditor reminder={editor.id ? editor : null} onClose={() => setEditor(null)} onSave={async (draft) => { await onSave(draft, editor.id ? editor : null); setEditor(null); }} /> : null}</ScrollView>;
+}
+
+function PunchRemindersPanel() {
+  const [state, setState] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function readState() {
+    try {
+      setError("");
+      const settings = await loadPunchSettings();
+      const credentials = await loadPunchCredentials();
+      if (!credentials.cookie || !credentials.tokens) {
+        setState(createPunchSnapshot(settings, { configured: false }));
+        return;
+      }
+      const date = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+      const response = await queryPunches(credentials.cookie, credentials.tokens, date);
+      const now = Date.now();
+      const beijing = new Date(now + 8 * 3600_000).toISOString();
+      setState(createPunchSnapshot(settings, { ...response, configured: true, date, checkedAt: now, checkedTime: beijing.slice(11, 16) }, now));
+      setError("");
+    } catch (currentError) {
+      setError(currentError.message || "无法读取打卡状态，请重试。");
+    }
+  }
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => { if (active) await readState(); };
+    load();
+    const timer = setInterval(load, 60_000);
+    return () => { active = false; clearInterval(timer); };
+  }, []);
+
+  async function saveDraft() {
+    if (!draft || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const currentCredentials = await loadPunchCredentials();
+      const nextSettings = normalizePunchSettings(draft.settings);
+      if (!nextSettings) throw new Error("请选择重复日期，并按早、中、晚顺序设置时间。");
+      const nextCookie = draft.cookie.trim() || currentCredentials.cookie;
+      const nextTokens = draft.tokens.trim() || currentCredentials.tokens;
+      const response = await queryPunches(nextCookie, nextTokens, getBeijingCalendar().date);
+      if (response.error) throw new Error(response.error);
+      await savePunchCredentials(nextCookie, nextTokens);
+      await savePunchSettings(nextSettings);
+      await schedulePunchNotifications(nextSettings);
+      setDraft(null);
+      await readState();
+    } catch (currentError) {
+      setError(currentError.message || "打卡设置保存失败，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleEnabled() {
+    if (!state || busy) return;
+    setBusy(true);
+    try {
+      const settings = await savePunchSettings({ ...state.settings, enabled: !state.settings.enabled });
+      if (settings.enabled) await schedulePunchNotifications(settings);
+      else await cancelPunchNotifications();
+      await readState();
+    } catch (currentError) {
+      setError(currentError.message || "无法切换智能打卡，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clearConfig() {
+    Alert.alert("清除智能打卡", "将删除本机 Cookie、tokens 和时间设置，并取消打卡通知。", [
+      { text: "取消", style: "cancel" },
+      { text: "清除", style: "destructive", onPress: async () => {
+        setBusy(true);
+        try {
+          await clearPunchStorage();
+          await cancelPunchNotifications();
+          setDraft(null);
+          await readState();
+        } catch (currentError) {
+          setError(currentError.message || "清除失败，请重试。");
+        } finally {
+          setBusy(false);
+        }
+      } },
+    ]);
+  }
+
+  if (!state) return <View style={styles.panel}><Text style={styles.panelTitle}>智能打卡提醒</Text><Text style={styles.muted}>正在读取打卡状态…</Text></View>;
+  const total = state.slots.filter((slot) => slot.punched).length;
+  const status = !state.configured ? "未配置" : state.blocked ? "核验暂停" : !state.today ? "今日休息" : total === 3 ? "今日已完成" : "到点核验，缺卡会提醒";
+  const checked = state.checkedAt ? new Date(state.checkedAt).toLocaleTimeString("zh-CN", { hour12: false }) : "";
+  const activeDraft = draft || { settings: state.settings, cookie: "", tokens: "" };
+  return <View style={styles.panel}><View style={styles.punchHeader}><View><Text style={styles.panelTitle}>智能打卡提醒</Text><Text style={styles.muted}>{status}{checked ? ` · 最近核验 ${checked}` : ""}</Text></View><Switch value={state.settings.enabled} disabled={busy || !state.configured} onValueChange={toggleEnabled} trackColor={{ false: colors.line, true: colors.accentSoft }} thumbColor={state.settings.enabled ? colors.accent : colors.muted} /></View><View style={styles.punchSlots}>{state.slots.map((slot) => <View key={slot.label} style={styles.punchSlot}><Text style={styles.bodyText}>{slot.label}</Text><Text style={styles.reminderMeta}>{slot.at}</Text><Text style={[styles.muted, slot.punched && styles.punchSuccess]}>{slot.punched ? `已打 ${slot.punched}` : state.error ? "无法核验" : slot.due ? "未打卡" : "未到时间"}</Text></View>)}</View>{(error || state.error) ? <Text style={styles.dangerText}>{error || state.error}</Text> : null}<Text style={styles.muted}>只查询打卡记录，不代打卡。凭据仅保存在本机 SecureStore，不参与账号同步。</Text>{draft ? <><Text style={styles.fieldLabel}>重复日期</Text><View style={styles.wrapRow}>{["日", "一", "二", "三", "四", "五", "六"].map((label, day) => <Choice key={day} active={activeDraft.settings.days.includes(day)} label={label} onPress={() => setDraft({ ...activeDraft, settings: { ...activeDraft.settings, days: activeDraft.settings.days.includes(day) ? activeDraft.settings.days.filter((value) => value !== day) : [...activeDraft.settings.days, day].sort() } })} />)}</View>{PUNCH_LABELS.map((label, index) => <View key={label}><Text style={styles.fieldLabel}>{label}</Text><TextInput style={styles.input} value={activeDraft.settings.times[index]} onChangeText={(value) => setDraft({ ...activeDraft, settings: { ...activeDraft.settings, times: activeDraft.settings.times.map((time, currentIndex) => currentIndex === index ? value : time) } })} keyboardType="numbers-and-punctuation" placeholder="09:00" placeholderTextColor={colors.muted} /></View>)}<Text style={styles.fieldLabel}>HR Cookie</Text><TextInput style={styles.input} value={activeDraft.cookie} onChangeText={(value) => setDraft({ ...activeDraft, cookie: value })} secureTextEntry autoCapitalize="none" placeholder={state.configured ? "留空沿用已保存值" : "粘贴包含 PHPSESSID 的完整 Cookie"} placeholderTextColor={colors.muted} /><Text style={styles.fieldLabel}>tokens 参数</Text><TextInput style={styles.input} value={activeDraft.tokens} onChangeText={(value) => setDraft({ ...activeDraft, tokens: value })} secureTextEntry autoCapitalize="none" placeholder={state.configured ? "留空沿用已保存值" : "粘贴 Form Data 的 tokens"} placeholderTextColor={colors.muted} /><View style={styles.taskActions}><Pressable style={styles.actionButton} disabled={busy} onPress={() => setDraft(null)}><Text style={styles.actionText}>取消</Text></Pressable><Pressable style={styles.actionButton} disabled={busy} onPress={saveDraft}><Text style={styles.actionText}>{busy ? "核验中…" : "测试并保存"}</Text></Pressable></View></> : <View style={styles.taskActions}><Pressable style={styles.actionButton} disabled={busy} onPress={readState}><Text style={styles.actionText}>立即刷新</Text></Pressable><Pressable style={styles.actionButton} disabled={busy} onPress={() => setDraft({ settings: state.settings, cookie: "", tokens: "" })}><Text style={styles.actionText}>{state.configured ? "打卡设置" : "配置打卡"}</Text></Pressable>{state.configured ? <Pressable style={[styles.actionButton, styles.dangerButton]} disabled={busy} onPress={clearConfig}><Text style={styles.dangerText}>清除配置</Text></Pressable> : null}</View>}</View>;
 }
 
 function ReminderEditor({ reminder, onClose, onSave }) {

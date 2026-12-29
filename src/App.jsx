@@ -169,6 +169,7 @@ const filterOptions = [
   { value: "waiting", label: "等待他人" },
   { value: "pending_acceptance", label: "待验收" },
   { value: "deferred", label: "已延期" },
+  { value: "overdue", label: "已逾期" },
   { value: "done", label: "已完成" },
 ];
 
@@ -1171,6 +1172,10 @@ function App() {
           return true;
         }
 
+        if (taskFilter === "overdue") {
+          return isOverdue(task, currentTime);
+        }
+
         return task.status === taskFilter;
       })
       .filter((task) => {
@@ -1192,7 +1197,7 @@ function App() {
         const dueB = b.dueAt ? new Date(b.dueAt).getTime() : Number.MAX_SAFE_INTEGER;
         return priorityScore[a.priority] - priorityScore[b.priority] || dueA - dueB;
       });
-  }, [data.tasks, searchQuery, taskFilter]);
+  }, [currentTime, data.tasks, searchQuery, taskFilter]);
 
   const doneTasksPageCount =
     taskFilter === "done" ? Math.max(1, Math.ceil(filteredTasks.length / DONE_TASKS_PAGE_SIZE)) : 1;
@@ -1215,11 +1220,20 @@ function App() {
       return taskStatuses;
     }
 
+    if (taskFilter === "overdue") {
+      return [{ value: "overdue", label: "已逾期" }];
+    }
+
     return taskStatuses.filter((status) => status.value === taskFilter);
   }, [taskFilter]);
 
   const tasksByBoardStatus = useMemo(() => {
     const grouped = new Map(taskBoardStatuses.map((status) => [status.value, []]));
+
+    if (grouped.has("overdue")) {
+      grouped.set("overdue", visibleTasks);
+      return grouped;
+    }
 
     visibleTasks.forEach((task) => {
       if (grouped.has(task.status)) {
@@ -3332,7 +3346,7 @@ function App() {
               />
 
               <div
-                className={`task-board ${taskFilter === "done" ? "is-done-view" : ""}`}
+                className={`task-board ${taskFilter === "done" ? "is-done-view" : ""} ${taskFilter === "overdue" ? "is-overdue-view" : ""}`}
                 aria-label="任务状态看板"
                 style={{ "--task-board-columns": taskBoardStatuses.length }}
               >

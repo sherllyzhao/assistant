@@ -1,7 +1,9 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Calendar from "expo-calendar";
+import { getLocalCalendarDetails, isWritableCalendar } from "./calendarPolicy.js";
 
 const EVENT_KEY_PREFIX = "sherlly.mobile.calendar-event:";
+const CALENDAR_KEY = "sherlly.mobile.calendar-id";
 
 function getEventKey(taskId) {
   return `${EVENT_KEY_PREFIX}${taskId}`;
@@ -17,6 +19,7 @@ function getEventDetails(task) {
     startDate: start,
     endDate: end,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    alarms: [{ relativeOffset: -10 }],
   };
 }
 
@@ -30,15 +33,49 @@ export async function requestCalendarPermission() {
   return Calendar.requestCalendarPermissions();
 }
 
-async function getWritableCalendar() {
-  const calendars = await Calendar.getCalendars(Calendar.EntityTypes.EVENT);
-  const writable = calendars.find((calendar) => calendar.allowsModifications !== false);
+async function getStoredCalendar() {
+  const calendarId = await AsyncStorage.getItem(CALENDAR_KEY);
+  if (!calendarId) return null;
 
-  if (!writable) {
-    throw new Error("手机上没有可写入的日历账户，请先在系统日历中添加账户");
+  try {
+    const calendar = await Calendar.ExpoCalendar.get(calendarId);
+    return isWritableCalendar(calendar) ? calendar : null;
+  } catch {
+    await AsyncStorage.removeItem(CALENDAR_KEY);
+    return null;
+  }
+}
+
+async function createLocalCalendar() {
+  const calendar = await Calendar.createCalendar(getLocalCalendarDetails({
+    entityType: Calendar.EntityTypes.EVENT,
+    accessLevel: Calendar.CalendarAccessLevel.OWNER,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  }));
+  if (!isWritableCalendar(calendar)) {
+    throw new Error("Sherlly 本地日历创建后不可写入");
+  }
+  await AsyncStorage.setItem(CALENDAR_KEY, calendar.id);
+  return calendar;
+}
+
+export async function ensureWritableCalendar() {
+  const stored = await getStoredCalendar();
+  if (stored) return stored;
+
+  const calendars = await Calendar.getCalendars(Calendar.EntityTypes.EVENT);
+  const writable = calendars.find(isWritableCalendar);
+
+  if (writable) {
+    await AsyncStorage.setItem(CALENDAR_KEY, writable.id);
+    return writable;
   }
 
-  return writable;
+  try {
+    return await createLocalCalendar();
+  } catch (error) {
+    throw new Error(`手机上没有可写入的日历，且无法创建 Sherlly 本地日历：${error.message}`);
+  }
 }
 
 export async function addTaskToCalendar(task) {
@@ -68,7 +105,7 @@ export async function addTaskToCalendar(task) {
   }
 
   if (!eventId) {
-    const calendar = await getWritableCalendar();
+    const calendar = await ensureWritableCalendar();
     const event = await calendar.createEvent(details);
     eventId = event.id;
     await AsyncStorage.setItem(getEventKey(task.id), JSON.stringify({

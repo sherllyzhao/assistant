@@ -1,5 +1,6 @@
 import * as Notifications from "expo-notifications";
 import { buildTaskReminderSchedule, getTaskNotificationPrefix } from "./reminderSchedule.js";
+import { getBeijingCalendar } from "./punchReminders.js";
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -70,6 +71,58 @@ export async function scheduleTaskNotifications(task, now = new Date()) {
   }
 
   return identifiers;
+}
+
+const punchNotificationPrefix = "sherlly-punch:";
+const BEIJING_OFFSET_MS = 8 * 3600_000;
+
+async function cancelNotificationsByPrefix(prefix) {
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  await Promise.all(
+    scheduled
+      .filter((item) => item.identifier.startsWith(prefix))
+      .map((item) => Notifications.cancelScheduledNotificationAsync(item.identifier)),
+  );
+}
+
+export async function schedulePunchNotifications(settings, now = new Date()) {
+  await cancelNotificationsByPrefix(punchNotificationPrefix);
+  if (!settings?.enabled) return [];
+  const permission = await requestNotificationPermission();
+  if (!permission.granted) return [];
+
+  const identifiers = [];
+  const base = new Date(now);
+  const beijingBase = new Date(base.getTime() + BEIJING_OFFSET_MS);
+  for (let offset = 0; offset < 8; offset += 1) {
+    const date = new Date(Date.UTC(beijingBase.getUTCFullYear(), beijingBase.getUTCMonth(), beijingBase.getUTCDate() + offset));
+    if (!settings.days.includes(date.getUTCDay())) continue;
+    for (const time of settings.times) {
+      const [hours, minutes] = time.split(":").map(Number);
+      const triggerDate = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), hours, minutes) - BEIJING_OFFSET_MS);
+      if (triggerDate <= base) continue;
+      const identifier = `${punchNotificationPrefix}${triggerDate.getTime()}`;
+      identifiers.push(await Notifications.scheduleNotificationAsync({
+        identifier,
+        content: {
+          title: "Sherlly 智能打卡",
+          body: "到时间了，请打开 Sherlly 核验今日打卡状态。",
+          sound: "default",
+          data: { type: "punch-reminder", date: getBeijingCalendar(triggerDate.getTime()).date },
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: triggerDate,
+          channelId: "sherlly-tasks",
+        },
+      }));
+    }
+  }
+  return identifiers;
+}
+
+export async function cancelPunchNotifications() {
+  return cancelNotificationsByPrefix(punchNotificationPrefix);
 }
 
 export { cancelTaskNotifications };

@@ -4864,13 +4864,28 @@ body {
   grid-template-columns: minmax(0, 1fr);
 }
 
+.task-board.is-overdue-view {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .task-board.is-done-view .task-board-column {
   min-height: 0;
   padding: 9px;
   background: #f4fbf7;
 }
 
+.task-board.is-overdue-view .task-board-column {
+  min-height: 0;
+  padding: 9px;
+  background: #fff7f8;
+  border-color: rgba(var(--danger-rgb), 0.2);
+}
+
 .task-board.is-done-view .task-board-column-list {
+  gap: 8px;
+}
+
+.task-board.is-overdue-view .task-board-column-list {
   gap: 8px;
 }
 
@@ -4883,11 +4898,28 @@ body {
   box-shadow: 0 1px 5px rgba(17, 24, 39, 0.05);
 }
 
+.task-board.is-overdue-view .task-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.94);
+  border-left-width: 4px;
+  box-shadow: 0 1px 5px rgba(17, 24, 39, 0.05);
+}
+
 .task-board.is-done-view .task-title-line h3 {
   font-size: 14px;
 }
 
+.task-board.is-overdue-view .task-title-line h3 {
+  font-size: 14px;
+}
+
 .task-board.is-done-view .task-meta {
+  margin-top: 6px;
+}
+
+.task-board.is-overdue-view .task-meta {
   margin-top: 6px;
 }
 
@@ -4901,7 +4933,21 @@ body {
   border: 0;
 }
 
+.task-board.is-overdue-view .task-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-self: center;
+  padding: 0;
+  border: 0;
+}
+
 .task-board.is-done-view .task-actions select {
+  width: 104px;
+}
+
+.task-board.is-overdue-view .task-actions select {
   width: 104px;
 }
 
@@ -4909,11 +4955,23 @@ body {
   min-width: 92px;
 }
 
+.task-board.is-overdue-view .task-actions button:not(.icon-button) {
+  min-width: 92px;
+}
+
 .task-board.is-done-view .task-actions button:disabled {
   display: none;
 }
 
+.task-board.is-overdue-view .task-actions button:disabled {
+  display: none;
+}
+
 .task-board.is-done-view .task-actions .icon-button {
+  flex: 0 0 34px;
+}
+
+.task-board.is-overdue-view .task-actions .icon-button {
   flex: 0 0 34px;
 }
 
@@ -5423,7 +5481,17 @@ textarea:focus {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .task-board.is-overdue-view .task-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .task-board.is-done-view .task-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 34px 34px;
+    width: 100%;
+  }
+
+  .task-board.is-overdue-view .task-actions {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 34px 34px;
     width: 100%;
@@ -5434,7 +5502,16 @@ textarea:focus {
     width: 100%;
   }
 
+  .task-board.is-overdue-view .task-actions select {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
   .task-board.is-done-view .task-actions .icon-button {
+    width: 34px;
+  }
+
+  .task-board.is-overdue-view .task-actions .icon-button {
     width: 34px;
   }
 }

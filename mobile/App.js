@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   Alert,
   FlatList,
   KeyboardAvoidingView,
@@ -35,7 +36,7 @@ import {
   workDomains,
 } from "./src/lib/shared.js";
 import { createTombstone } from "../src/lib/syncModel.js";
-import { addTaskToCalendar, requestCalendarPermission } from "./src/lib/calendar.js";
+import { addTaskToCalendar, ensureWritableCalendar, requestCalendarPermission } from "./src/lib/calendar.js";
 import { clearStoredAuth } from "./src/lib/authStorage.js";
 import {
   getStoredAuth,
@@ -46,7 +47,8 @@ import {
   saveCurrentData,
   setSyncConflictPolicy,
 } from "./src/lib/api.js";
-import { configureNotificationChannel, requestNotificationPermission, scheduleTaskNotifications } from "./src/lib/notifications.js";
+import { configureNotificationChannel, requestNotificationPermission, schedulePunchNotifications, scheduleTaskNotifications } from "./src/lib/notifications.js";
+import { loadPunchSettings } from "./src/lib/punchStorage.js";
 import { encryptVaultPayload, decryptVaultPayload } from "../src/lib/vaultCrypto.js";
 import { colors, styles } from "./src/mobileStyles.js";
 import {
@@ -119,6 +121,23 @@ function AppContent() {
       .catch((error) => mounted && setMessage(error.message))
       .finally(() => mounted && setBooting(false));
     return () => { mounted = false; };
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    async function reschedulePunchNotifications() {
+      try {
+        const settings = await loadPunchSettings();
+        if (mounted && settings.enabled) await schedulePunchNotifications(settings);
+      } catch {
+        // The reminders screen reports configuration errors to the user.
+      }
+    }
+    reschedulePunchNotifications();
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") reschedulePunchNotifications();
+    });
+    return () => { mounted = false; subscription.remove(); };
   }, []);
 
   async function refreshData() {
@@ -223,14 +242,29 @@ function AppContent() {
       {screen === "tools" ? <ToolsScreen tools={data.tools} onSave={async (tool, existing) => { const now = new Date().toISOString(); const next = { ...existing, id: existing?.id || createId("tool"), name: tool.name.trim(), path: tool.path.trim(), description: tool.description.trim(), category: tool.category, createdAt: existing?.createdAt || now, updatedAt: now }; await persistData({ ...data, tools: existing ? data.tools.map((item) => item.id === next.id ? next : item) : [next, ...data.tools] }); }} onDelete={(tool) => persistData({ ...data, tools: data.tools.filter((item) => item.id !== tool.id), tombstones: [...data.tombstones, createTombstone("tools", tool.id, "mobile")] })} /> : null}
       {screen === "connections" ? <ConnectionsScreen settings={data.settings} onChange={(settings) => persistData({ ...data, settings })} /> : null}
       {screen === "reminders" ? <RemindersScreen reminders={data.reminders} onSave={async (draft, existing) => { const now = new Date().toISOString(); const next = { ...existing, id: existing?.id || createId("reminder"), title: draft.title.trim(), time: draft.time, days: draft.days, enabled: draft.enabled !== false, repeatEnabled: draft.repeatEnabled !== false, createdAt: existing?.createdAt || now, updatedAt: now }; await persistData({ ...data, reminders: existing ? data.reminders.map((item) => item.id === next.id ? next : item) : [next, ...data.reminders] }); }} onDelete={(reminder) => persistData({ ...data, reminders: data.reminders.filter((item) => item.id !== reminder.id), tombstones: [...data.tombstones, createTombstone("reminders", reminder.id, "mobile")] })} /> : null}
-      {screen === "profile" ? <ProfileScreen auth={auth} revision={revision} conflictPolicy={syncConflictPolicy} onConflictPolicyChange={handleConflictPolicyChange} onRefresh={async () => { try { await refreshData(); setMessage("同步完成"); } catch (error) { setMessage(error.message); } }} onNotifications={async () => { const permission = await requestNotificationPermission(); Alert.alert("通知权限", permission.granted ? "已允许任务提醒" : "通知权限未开启"); }} onCalendar={async () => { const permission = await requestCalendarPermission(); Alert.alert("系统日历", permission.granted ? "已允许写入手机日历" : "日历权限未开启"); }} onLogout={logout} /> : null}
+      {screen === "profile" ? <ProfileScreen auth={auth} revision={revision} conflictPolicy={syncConflictPolicy} onConflictPolicyChange={handleConflictPolicyChange} onRefresh={async () => { try { await refreshData(); setMessage("同步完成"); } catch (error) { setMessage(error.message); } }} onNotifications={async () => { const permission = await requestNotificationPermission(); Alert.alert("通知权限", permission.granted ? "已允许任务提醒" : "通知权限未开启"); }} onCalendar={async () => { try { const permission = await requestCalendarPermission(); if (!permission.granted) throw new Error("日历权限未开启"); const calendar = await ensureWritableCalendar(); Alert.alert("系统日历", `已准备好可写入日历：${calendar.title || "Sherlly"}`); } catch (error) { Alert.alert("系统日历", error.message); } }} onLogout={logout} /> : null}
     </View>
     <View style={styles.tabBar}><TabButton label="首页" active={screen === "home"} onPress={() => setScreen("home")} /><TabButton label="任务" active={screen === "tasks"} onPress={() => setScreen("tasks")} /><Pressable style={styles.addButton} onPress={() => setEditorTask({})} accessibilityLabel="新增任务"><Text style={styles.addButtonText}>+</Text></Pressable><TabButton label="更多" active={screen === "more"} onPress={() => setScreen("more")} /><TabButton label="设置" active={screen === "profile"} onPress={() => setScreen("profile")} /></View>
     {editorTask ? <TaskEditor task={editorTask.id ? getTaskDraft(editorTask) : null} onClose={() => setEditorTask(null)} onSave={saveTask} /> : null}
     {unlockItem ? <UnlockModal item={unlockItem} onClose={() => setUnlockItem(null)} onSubmit={(password) => revealVault(unlockItem, password)} /> : null}
   </SafeAreaView>;
 
-  async function addCalendar(task) { try { await addTaskToCalendar(task); Alert.alert("已加入手机日历", `${task.title} 已创建或更新。`); } catch (error) { Alert.alert("加入日历失败", error.message); } }
+  async function addCalendar(task) {
+    try {
+      await addTaskToCalendar(task);
+      let notificationIds = [];
+      let reminderMessage = "日历已写入，但该任务没有可安排的提醒时间或通知权限未开启。";
+      try {
+        notificationIds = await scheduleTaskNotifications(task);
+        if (notificationIds.length) reminderMessage = "系统提醒也已安排。";
+      } catch {
+        reminderMessage = "日历已写入，但系统提醒安排失败，请检查通知权限。";
+      }
+      Alert.alert("日历与提醒", `${task.title} 已创建或更新。\n${reminderMessage}`);
+    } catch (error) {
+      Alert.alert("加入日历失败", error.message);
+    }
+  }
 }
 
 function LoadingView() { return <SafeAreaView style={styles.loading}><ActivityIndicator size="large" color={colors.accent} /><Text style={styles.muted}>正在打开 Sherlly…</Text></SafeAreaView>; }
