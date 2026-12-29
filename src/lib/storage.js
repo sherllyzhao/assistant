@@ -20,6 +20,7 @@ const reminderMigrationStoragePrefix = "sherlly-assistant:reminders:migrated:v1"
 const authStorageKey = "sherlly-assistant:auth:v1";
 const deviceIdStorageKey = "sherlly-assistant:device:v1";
 const syncStateStoragePrefix = "sherlly-assistant:sync:v1";
+const dataSnapshotStoragePrefix = "sherlly-assistant:snapshot:v1";
 const syncModeStorageKey = "sherlly-assistant:sync-mode:v1";
 const syncConflictPolicyStorageKey = "sherlly-assistant:sync-conflict-policy:v1";
 const legacyToolsStorageKey = "sherlly_tools_library";
@@ -87,6 +88,33 @@ function getReminderMigrationStorageKey(scope) {
 
 function getSyncStateStorageKey(scope) {
   return `${syncStateStoragePrefix}:${normalizeStorageScope(scope)}`;
+}
+
+function getDataSnapshotStorageKey(scope) {
+  return `${dataSnapshotStoragePrefix}:${normalizeStorageScope(scope)}`;
+}
+
+function saveDataSnapshot(scope, envelope) {
+  try {
+    writeStorageJson(getDataSnapshotStorageKey(scope), {
+      data: normalizeData(envelope?.data),
+      revision: Number.isFinite(envelope?.revision) ? envelope.revision : 0,
+      updatedAt: String(envelope?.updatedAt || ""),
+    });
+  } catch (error) {
+    // A snapshot is only a startup optimization; quota failures must not block saving.
+    console.warn("Unable to cache Sherlly data snapshot", error);
+  }
+}
+
+export function loadDataSnapshot(scope) {
+  const snapshot = readStorageJson(getDataSnapshotStorageKey(scope));
+  if (!snapshot?.data || !Number.isFinite(Number(snapshot.revision))) return null;
+  return {
+    data: normalizeData(snapshot.data),
+    revision: Number(snapshot.revision),
+    updatedAt: String(snapshot.updatedAt || ""),
+  };
 }
 
 function getDeviceId() {
@@ -536,6 +564,7 @@ function requireCurrentAuth(scope) {
 }
 
 function recordSynced(scope, envelope) {
+  saveDataSnapshot(scope, envelope);
   updateSyncState(scope, {
     revision: envelope.revision,
     checksum: envelope.checksum,
@@ -778,6 +807,7 @@ export async function saveAppData(data, scope, baseRevision) {
   if (!isCloudSyncEnabled()) {
     if (window.sherlly?.saveData) await window.sherlly.saveData(normalized);
     else saveFallbackData("guest", normalized);
+    saveDataSnapshot("guest", { data: normalized, revision: 0 });
     return { data: normalized, revision: 0 };
   }
 

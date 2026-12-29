@@ -70,6 +70,18 @@ const moduleTitles = {
   notebook: "笔记本", tools: "工具库", connections: "外部连接", reminders: "每日提醒", profile: "个人信息",
 };
 
+const taskFilterIcons = {
+  active: "◔",
+  all: "▦",
+  todo: "○",
+  doing: "▶",
+  waiting: "◷",
+  pending_acceptance: "✓",
+  deferred: "Ⅱ",
+  overdue: "!",
+  done: "✓",
+};
+
 function formatDate(value) {
   if (!value) return "未设置时间";
   const date = new Date(value);
@@ -244,7 +256,7 @@ function AppContent() {
       {screen === "reminders" ? <RemindersScreen reminders={data.reminders} onSave={async (draft, existing) => { const now = new Date().toISOString(); const next = { ...existing, id: existing?.id || createId("reminder"), title: draft.title.trim(), time: draft.time, days: draft.days, enabled: draft.enabled !== false, repeatEnabled: draft.repeatEnabled !== false, createdAt: existing?.createdAt || now, updatedAt: now }; await persistData({ ...data, reminders: existing ? data.reminders.map((item) => item.id === next.id ? next : item) : [next, ...data.reminders] }); }} onDelete={(reminder) => persistData({ ...data, reminders: data.reminders.filter((item) => item.id !== reminder.id), tombstones: [...data.tombstones, createTombstone("reminders", reminder.id, "mobile")] })} /> : null}
       {screen === "profile" ? <ProfileScreen auth={auth} revision={revision} conflictPolicy={syncConflictPolicy} onConflictPolicyChange={handleConflictPolicyChange} onRefresh={async () => { try { await refreshData(); setMessage("同步完成"); } catch (error) { setMessage(error.message); } }} onNotifications={async () => { const permission = await requestNotificationPermission(); Alert.alert("通知权限", permission.granted ? "已允许任务提醒" : "通知权限未开启"); }} onCalendar={async () => { try { const permission = await requestCalendarPermission(); if (!permission.granted) throw new Error("日历权限未开启"); const calendar = await ensureWritableCalendar(); Alert.alert("系统日历", `已准备好可写入日历：${calendar.title || "Sherlly"}`); } catch (error) { Alert.alert("系统日历", error.message); } }} onLogout={logout} /> : null}
     </View>
-    <View style={styles.tabBar}><TabButton label="首页" active={screen === "home"} onPress={() => setScreen("home")} /><TabButton label="任务" active={screen === "tasks"} onPress={() => setScreen("tasks")} /><Pressable style={styles.addButton} onPress={() => setEditorTask({})} accessibilityLabel="新增任务"><Text style={styles.addButtonText}>+</Text></Pressable><TabButton label="更多" active={screen === "more"} onPress={() => setScreen("more")} /><TabButton label="设置" active={screen === "profile"} onPress={() => setScreen("profile")} /></View>
+    <View style={styles.tabBar}><TabButton icon="⌂" label="首页" active={screen === "home"} onPress={() => setScreen("home")} /><TabButton icon="☑" label="任务" active={screen === "tasks"} onPress={() => setScreen("tasks")} /><Pressable style={styles.addButton} onPress={() => setEditorTask({})} accessibilityLabel="新增任务"><Text style={styles.addButtonIcon}>＋</Text></Pressable><TabButton icon="•••" label="更多" active={screen === "more"} onPress={() => setScreen("more")} /><TabButton icon="⚙" label="设置" active={screen === "profile"} onPress={() => setScreen("profile")} /></View>
     {editorTask ? <TaskEditor task={editorTask.id ? getTaskDraft(editorTask) : null} onClose={() => setEditorTask(null)} onSave={saveTask} /> : null}
     {unlockItem ? <UnlockModal item={unlockItem} onClose={() => setUnlockItem(null)} onSubmit={(password) => revealVault(unlockItem, password)} /> : null}
   </SafeAreaView>;
@@ -269,8 +281,8 @@ function AppContent() {
 
 function LoadingView() { return <SafeAreaView style={styles.loading}><ActivityIndicator size="large" color={colors.accent} /><Text style={styles.muted}>正在打开 Sherlly…</Text></SafeAreaView>; }
 function Notice({ text }) { return <View style={styles.notice}><Text style={styles.noticeText}>{text}</Text></View>; }
-function TabButton({ label, active, onPress }) { return <Pressable style={styles.tabButton} onPress={onPress}><Text style={[styles.tabText, active && styles.tabTextActive]}>{label}</Text></Pressable>; }
-function Choice({ active, label, onPress }) { return <Pressable style={[styles.choice, active && styles.choiceActive]} onPress={onPress}><Text style={[styles.choiceText, active && styles.choiceTextActive]}>{label}</Text></Pressable>; }
+function TabButton({ icon, label, active, onPress }) { return <Pressable style={styles.tabButton} onPress={onPress}><Text style={[styles.tabIcon, active && styles.tabIconActive]}>{icon}</Text><Text style={[styles.tabText, active && styles.tabTextActive]}>{label}</Text></Pressable>; }
+function Choice({ active, icon, label, onPress }) { return <Pressable style={[styles.choice, active && styles.choiceActive]} onPress={onPress}>{icon ? <Text style={[styles.choiceIcon, active && styles.choiceIconActive]}>{icon}</Text> : null}<Text style={[styles.choiceText, active && styles.choiceTextActive]}>{label}</Text></Pressable>; }
 function ChoiceRow({ items, value, onChange }) { return <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>{items.map((item) => <Choice key={item.value} active={value === item.value} label={item.label} onPress={() => onChange(item.value)} />)}</ScrollView>; }
 function Field({ label, children }) { return <View><Text style={styles.fieldLabel}>{label}</Text>{children}</View>; }
 
@@ -288,7 +300,7 @@ function HomeScreen({ tasks, onAdd, onEdit, onComplete, onCalendar }) {
 function TaskBoardScreen({ tasks, onEdit, onAdd, onUpdate, onDelete, onCalendar }) {
   const [keyword, setKeyword] = useState(""); const [filter, setFilter] = useState("active");
   const visibleTasks = useMemo(() => tasks.filter((task) => filter === "active" ? isActiveTask(task) : filter === "all" ? true : task.status === filter).filter((task) => `${task.title} ${task.note || ""} ${(task.tags || []).join(" ")}`.toLowerCase().includes(keyword.toLowerCase())).sort((left, right) => getTaskSortTime(left) - getTaskSortTime(right)), [tasks, filter, keyword]);
-  return <View style={styles.screen}><View style={styles.inlineControls}><TextInput style={[styles.input, styles.searchInput]} placeholder="搜索标题、备注或标签" placeholderTextColor={colors.muted} value={keyword} onChangeText={setKeyword} /><Pressable style={styles.smallButton} onPress={onAdd}><Text style={styles.smallButtonText}>新增</Text></Pressable></View><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>{[["active", "未完成"], ["all", "全部"], ...taskStatuses.map((item) => [item.value, item.label])].map(([value, label]) => <Choice key={value} active={filter === value} label={label} onPress={() => setFilter(value)} />)}</ScrollView><FlatList data={visibleTasks} keyExtractor={(item) => item.id} contentContainerStyle={styles.list} renderItem={({ item }) => <TaskCard task={item} onEdit={onEdit} onComplete={() => onUpdate(item, { status: "done", completedAt: new Date().toISOString() }, "完成任务")} onCalendar={() => onCalendar(item)} onStart={() => onUpdate(item, { status: item.status === "done" ? "todo" : "doing", completedAt: "" }, "开始执行")} onStatusChange={(status) => onUpdate(item, { status, completedAt: status === "done" ? new Date().toISOString() : "" }, "切换任务状态")} onDelete={() => onDelete(item)} />} ListEmptyComponent={<EmptyHome onAdd={onAdd} />} /></View>;
+  return <View style={styles.screen}><View style={styles.inlineControls}><TextInput style={[styles.input, styles.searchInput]} placeholder="搜索标题、备注或标签" placeholderTextColor={colors.muted} value={keyword} onChangeText={setKeyword} /><Pressable style={styles.smallButton} onPress={onAdd}><Text style={styles.smallButtonText}>新增</Text></Pressable></View><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>{[["active", "未完成"], ["all", "全部"], ...taskStatuses.map((item) => [item.value, item.label])].map(([value, label]) => <Choice key={value} active={filter === value} icon={taskFilterIcons[value] || "•"} label={label} onPress={() => setFilter(value)} />)}</ScrollView><FlatList data={visibleTasks} keyExtractor={(item) => item.id} contentContainerStyle={styles.list} renderItem={({ item }) => <TaskCard task={item} onEdit={onEdit} onComplete={() => onUpdate(item, { status: "done", completedAt: new Date().toISOString() }, "完成任务")} onCalendar={() => onCalendar(item)} onStart={() => onUpdate(item, { status: item.status === "done" ? "todo" : "doing", completedAt: "" }, "开始执行")} onStatusChange={(status) => onUpdate(item, { status, completedAt: status === "done" ? new Date().toISOString() : "" }, "切换任务状态")} onDelete={() => onDelete(item)} />} ListEmptyComponent={<EmptyHome onAdd={onAdd} />} /></View>;
 }
 
 function TaskCard({ task, onEdit, onComplete, onCalendar, onStart, onStatusChange, onDelete }) {

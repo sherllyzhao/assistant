@@ -16,6 +16,29 @@ async function setup() {
 }
 
 describe("persist before reloading the page", () => {
+  it("can edit a cached snapshot while the fresh read is still in flight", async () => {
+    const freshRead = deferred();
+    const load = vi.fn().mockReturnValue(freshRead.promise);
+    const save = vi.fn().mockResolvedValue({
+      data: { tasks: [{ id: "cached", title: "edited" }] },
+      revision: 3,
+    });
+    const session = createDataSession({
+      load,
+      save,
+      initial: { data: { tasks: [{ id: "cached", title: "old" }] }, revision: 2 },
+      display: vi.fn(),
+      isSame: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    });
+
+    const refresh = session.refresh();
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    const edit = session.edit({ tasks: [{ id: "cached", title: "edited" }] });
+    freshRead.resolve({ data: { tasks: [{ id: "cached", title: "fresh" }] }, revision: 3 });
+    await Promise.all([refresh, edit]);
+    expect(save).toHaveBeenCalledWith({ tasks: [{ id: "cached", title: "edited" }] }, 2);
+  });
+
   it("does not require another cloud read or write when the snapshot is saved", async () => {
     const { session, load, save } = await setup();
     await session.persist();

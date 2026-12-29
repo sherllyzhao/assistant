@@ -133,6 +133,7 @@ import {
   getAttachmentPreview,
   getGoogleCalendarStatus,
   getStoredAccount,
+  loadDataSnapshot,
   getSyncConflictPolicy,
   getSyncMode,
   getSyncDeviceId,
@@ -722,16 +723,23 @@ function App() {
   });
 
   useEffect(() => {
-    displayData(initialData);
-    setIsLoaded(false);
-    setSyncError(cloudSyncEnabled && account ? "已登录，点击“刷新数据”读取云端数据" : "");
-    if (cloudSyncEnabled && !account) return;
     const scope = account?.id || "guest";
+    const cachedSnapshot = loadDataSnapshot(scope);
+    if (cachedSnapshot) {
+      displayData(cachedSnapshot.data);
+      setIsLoaded(true);
+    } else {
+      displayData(initialData);
+      setIsLoaded(false);
+    }
+    setSyncError(cloudSyncEnabled && account && !cachedSnapshot ? "已登录，点击“刷新数据”读取云端数据" : "");
+    if (cloudSyncEnabled && !account) return;
     const desktopKey = createId("desktop");
     const session = createDataSession({
       load: (options) => loadAppData(scope, options),
       save: (next, revision) => saveAppData(next, scope, revision),
       isSame: isSameData,
+      initial: cachedSnapshot,
       display(next) {
         displayData(next);
         setDesktopSession((previous) => previous.key === desktopKey ? previous : { accountId: scope, key: desktopKey });
@@ -1309,11 +1317,12 @@ function App() {
   );
 
   const dailyReport = useMemo(
-    () => createDailyReport(data.tasks, data.logs, logRange, currentTime),
-    [currentTime, data.logs, data.tasks, logRange],
+    () => activeView === "tools" ? createDailyReport(data.tasks, data.logs, logRange, currentTime) : null,
+    [activeView, currentTime, data.logs, data.tasks, logRange],
   );
   const aiWorkspaceAnswer = useMemo(
     () => {
+      if (activeView !== "assistant") return null;
       const localAnswer = createAiWorkspaceAnswer(data.tasks, data.logs, assistantQuestion, currentTime);
 
       if (cloudAiSummary?.question !== assistantQuestion || !cloudAiSummary.answer) {
@@ -1328,25 +1337,30 @@ function App() {
         isFallback: false,
       };
     },
-    [assistantQuestion, cloudAiSummary, currentTime, data.logs, data.tasks],
+    [activeView, assistantQuestion, cloudAiSummary, currentTime, data.logs, data.tasks],
   );
   const workMemoryLibrary = useMemo(
-    () => createWorkMemoryLibrary(data.tasks, currentTime),
-    [currentTime, data.tasks],
+    () => activeView === "memory" ? createWorkMemoryLibrary(data.tasks, currentTime) : null,
+    [activeView, currentTime, data.tasks],
   );
   const organizingSuggestions = useMemo(
-    () => createTaskOrganizingSuggestions(data.tasks, currentTime),
-    [currentTime, data.tasks],
+    () => activeView === "tools" ? createTaskOrganizingSuggestions(data.tasks, currentTime) : null,
+    [activeView, currentTime, data.tasks],
   );
   const scheduleSuggestions = useMemo(
-    () => createScheduleSuggestions(data.tasks, data.habits, currentTime),
-    [currentTime, data.habits, data.tasks],
+    () => ["tasks", "split"].includes(activeView)
+      ? createScheduleSuggestions(data.tasks, data.habits, currentTime)
+      : null,
+    [activeView, currentTime, data.habits, data.tasks],
   );
   const externalConnections = useMemo(
     () => normalizeExternalConnections(data.settings?.externalConnections),
     [data.settings?.externalConnections],
   );
-  const mobileFocusTasks = useMemo(() => getMobileFocusTasks(data.tasks, currentTime), [currentTime, data.tasks]);
+  const mobileFocusTasks = useMemo(
+    () => activeView === "tasks" ? getMobileFocusTasks(data.tasks, currentTime) : [],
+    [activeView, currentTime, data.tasks],
+  );
   const detailTask = useMemo(
     () => data.tasks.find((task) => task.id === detailTaskId) || null,
     [data.tasks, detailTaskId],
@@ -1464,7 +1478,7 @@ function App() {
   }
 
   function handleRefresh() {
-    window.location.reload();
+    refreshPage();
   }
 
   async function askAssistant(question) {
@@ -3371,7 +3385,7 @@ function App() {
               />
 
               <div
-                className={`task-board ${taskFilter === "done" ? "is-done-view" : ""} ${taskFilter === "overdue" ? "is-overdue-view" : ""}`}
+                className={`task-board ${taskFilter !== "all" ? "is-compact-view" : ""} ${taskFilter === "overdue" ? "is-overdue-view" : ""}`}
                 aria-label="任务状态看板"
                 style={{ "--task-board-columns": taskBoardStatuses.length }}
               >

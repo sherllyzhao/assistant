@@ -1,9 +1,9 @@
 import { mergeSyncData } from "./syncModel.js";
 
 // Each account view owns the revision that its editable snapshot was read from.
-export function createDataSession({ load, save, display, isSame }) {
-  let current;
-  let revision;
+export function createDataSession({ load, save, display, isSame, initial }) {
+  let current = initial?.data;
+  let revision = initial?.revision;
   let dirty = false;
   let closed = false;
   let queue = Promise.resolve();

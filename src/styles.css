@@ -4860,7 +4860,7 @@ body {
   padding: 0;
 }
 
-.task-board.is-done-view {
+.task-board.is-compact-view {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -4868,7 +4868,7 @@ body {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.task-board.is-done-view .task-board-column {
+.task-board.is-compact-view .task-board-column {
   min-height: 0;
   padding: 9px;
   background: #f4fbf7;
@@ -4881,7 +4881,7 @@ body {
   border-color: rgba(var(--danger-rgb), 0.2);
 }
 
-.task-board.is-done-view .task-board-column-list {
+.task-board.is-compact-view .task-board-column-list {
   gap: 8px;
 }
 
@@ -4889,7 +4889,7 @@ body {
   gap: 8px;
 }
 
-.task-board.is-done-view .task-row {
+.task-board.is-compact-view .task-row {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 16px;
   padding: 12px 14px;
@@ -4907,7 +4907,7 @@ body {
   box-shadow: 0 1px 5px rgba(17, 24, 39, 0.05);
 }
 
-.task-board.is-done-view .task-title-line h3 {
+.task-board.is-compact-view .task-title-line h3 {
   font-size: 14px;
 }
 
@@ -4915,7 +4915,7 @@ body {
   font-size: 14px;
 }
 
-.task-board.is-done-view .task-meta {
+.task-board.is-compact-view .task-meta {
   margin-top: 6px;
 }
 
@@ -4923,7 +4923,7 @@ body {
   margin-top: 6px;
 }
 
-.task-board.is-done-view .task-actions {
+.task-board.is-compact-view .task-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -4943,7 +4943,7 @@ body {
   border: 0;
 }
 
-.task-board.is-done-view .task-actions select {
+.task-board.is-compact-view .task-actions select {
   width: 104px;
 }
 
@@ -4951,7 +4951,7 @@ body {
   width: 104px;
 }
 
-.task-board.is-done-view .task-actions button:not(.icon-button) {
+.task-board.is-compact-view .task-actions button:not(.icon-button) {
   min-width: 92px;
 }
 
@@ -4959,7 +4959,7 @@ body {
   min-width: 92px;
 }
 
-.task-board.is-done-view .task-actions button:disabled {
+.task-board.is-compact-view .task-actions button:disabled {
   display: none;
 }
 
@@ -4967,7 +4967,7 @@ body {
   display: none;
 }
 
-.task-board.is-done-view .task-actions .icon-button {
+.task-board.is-compact-view .task-actions .icon-button {
   flex: 0 0 34px;
 }
 
@@ -5477,7 +5477,7 @@ textarea:focus {
   .notebook-editor-heading { align-items: flex-start; flex-direction: column; }
   .notebook-actions { align-self: flex-end; }
 
-  .task-board.is-done-view .task-row {
+  .task-board.is-compact-view .task-row {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -5485,7 +5485,7 @@ textarea:focus {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .task-board.is-done-view .task-actions {
+  .task-board.is-compact-view .task-actions {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 34px 34px;
     width: 100%;
@@ -5497,7 +5497,7 @@ textarea:focus {
     width: 100%;
   }
 
-  .task-board.is-done-view .task-actions select {
+  .task-board.is-compact-view .task-actions select {
     grid-column: 1 / -1;
     width: 100%;
   }
@@ -5507,7 +5507,7 @@ textarea:focus {
     width: 100%;
   }
 
-  .task-board.is-done-view .task-actions .icon-button {
+  .task-board.is-compact-view .task-actions .icon-button {
     width: 34px;
   }
 
