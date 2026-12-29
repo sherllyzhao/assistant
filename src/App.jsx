@@ -1317,7 +1317,7 @@ function App() {
   );
 
   const dailyReport = useMemo(
-    () => activeView === "tools" ? createDailyReport(data.tasks, data.logs, logRange, currentTime) : null,
+    () => activeView === "report" ? createDailyReport(data.tasks, data.logs, logRange, currentTime) : null,
     [activeView, currentTime, data.logs, data.tasks, logRange],
   );
   const aiWorkspaceAnswer = useMemo(
