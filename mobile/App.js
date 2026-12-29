@@ -30,13 +30,14 @@ import {
   normalizeSyncData,
   normalizeDailySlots,
   normalizeTags,
+  reactivateRecurringTask,
   priorities,
   taskStatuses,
   dailySlots,
   workDomains,
 } from "./src/lib/shared.js";
 import { createTombstone } from "../src/lib/syncModel.js";
-import { addTaskToCalendar, ensureWritableCalendar, requestCalendarPermission } from "./src/lib/calendar.js";
+import { addTaskToCalendar, ensureWritableCalendar, removeTaskFromCalendar, requestCalendarPermission } from "./src/lib/calendar.js";
 import { clearStoredAuth } from "./src/lib/authStorage.js";
 import {
   getStoredAuth,
@@ -104,6 +105,27 @@ function getTaskDraft(task) {
   return { ...task, tags: Array.isArray(task.tags) ? task.tags.join(", ") : task.tags || "", dailySlotValues: task.dailySlots || [] };
 }
 
+function prepareRecurringTasks(data, now = new Date()) {
+  const reactivatedTasks = data.tasks.map((task) => reactivateRecurringTask(task, now));
+  const changedTasks = reactivatedTasks.filter((task, index) => task !== data.tasks[index]);
+
+  if (changedTasks.length === 0) {
+    return { data, changed: false };
+  }
+
+  return {
+    changed: true,
+    data: {
+      ...data,
+      tasks: reactivatedTasks,
+      logs: [
+        ...data.logs,
+        ...changedTasks.map((task) => createLog("恢复周期任务", task, "到达新的周期日期，已自动恢复为待办", now)),
+      ],
+    },
+  };
+}
+
 export default function App() {
   return <SafeAreaProvider><AppContent /></SafeAreaProvider>;
 }
@@ -128,7 +150,7 @@ function AppContent() {
         if (!mounted) return;
         setAuth(storedAuth);
         setSyncConflictPolicyState(storedPolicy);
-        if (storedAuth) await refreshData();
+        if (storedAuth) await refreshData(storedPolicy);
       })
       .catch((error) => mounted && setMessage(error.message))
       .finally(() => mounted && setBooting(false));
@@ -147,16 +169,25 @@ function AppContent() {
     }
     reschedulePunchNotifications();
     const subscription = AppState.addEventListener("change", (nextState) => {
-      if (nextState === "active") reschedulePunchNotifications();
+      if (nextState !== "active") return;
+      reschedulePunchNotifications();
+      if (auth) refreshData().catch((error) => setMessage(error.message));
     });
     return () => { mounted = false; subscription.remove(); };
-  }, []);
+  }, [auth]);
 
-  async function refreshData() {
+  async function refreshData(policy = syncConflictPolicy) {
     const envelope = await loadCurrentData();
-    setData(envelope.data);
-    setRevision(envelope.revision);
-    await Promise.all((envelope.data.tasks || []).filter(isActiveTask).map((task) => scheduleTaskNotifications(task).catch(() => [])));
+    const prepared = prepareRecurringTasks(envelope.data);
+    const nextEnvelope = prepared.changed
+      ? await saveCurrentData(prepared.data, envelope.revision, { conflictPolicy: policy })
+      : envelope;
+
+    setData(nextEnvelope.data);
+    setRevision(nextEnvelope.revision);
+    await Promise.all((nextEnvelope.data.tasks || []).filter(isActiveTask).map((task) => scheduleTaskNotifications(task).catch(() => [])));
+    const calendarResult = await syncAutoCalendarForTasks(nextEnvelope.data.tasks, nextEnvelope.data.settings.calendarAutoWriteEnabled);
+    if (calendarResult.permissionDenied) setMessage("自动写入系统日历未生效，请先开启日历权限");
   }
 
   async function handleAuth(mode, credentials) {
@@ -185,6 +216,48 @@ function AppContent() {
     } catch (error) { setMessage(error.message); throw error; } finally { setBusy(false); }
   }
 
+  async function syncAutoCalendarForTasks(tasks, enabled) {
+    if (!enabled) return { permissionDenied: false, failed: 0 };
+
+    const activeTasks = (tasks || []).filter((task) => isActiveTask(task) && (task.dueAt || task.reminderStartAt));
+    if (activeTasks.length) {
+      const permission = await requestCalendarPermission();
+      if (!permission.granted) return { permissionDenied: true, failed: 0 };
+      try {
+        await ensureWritableCalendar();
+      } catch {
+        return { permissionDenied: false, failed: activeTasks.length };
+      }
+    }
+
+    let failed = 0;
+    for (const task of tasks || []) {
+      try {
+        if (isActiveTask(task) && (task.dueAt || task.reminderStartAt)) {
+          await addTaskToCalendar(task);
+        } else {
+          await removeTaskFromCalendar(task.id);
+        }
+      } catch {
+        failed += 1;
+      }
+    }
+    return { permissionDenied: false, failed };
+  }
+
+  async function syncTaskCalendar(task, enabled) {
+    if (!enabled) return;
+    try {
+      if (isActiveTask(task) && (task.dueAt || task.reminderStartAt)) {
+        await addTaskToCalendar(task);
+      } else {
+        await removeTaskFromCalendar(task.id);
+      }
+    } catch (error) {
+      setMessage(`任务已保存，但日历同步失败：${error.message}`);
+    }
+  }
+
   async function saveTask(draft) {
     const now = new Date();
     const dailySlotsForTask = normalizeDailySlots(draft.dailySlotValues, 0);
@@ -192,19 +265,21 @@ function AppContent() {
     const task = draft.id
       ? { ...taskDraft, tags: normalizeTags(draft.tags), dailySlots: dailySlotsForTask, dailyTarget: dailySlotsForTask.length, updatedAt: now.toISOString() }
       : createTask({ ...draft, source: draft.source || "手机速记" }, now);
-    await persistData({ ...data, tasks: draft.id ? data.tasks.map((item) => item.id === task.id ? task : item) : [task, ...data.tasks], logs: [...data.logs, createLog(draft.id ? "修改任务" : "创建任务", task, "移动端操作")] });
+    const nextData = await persistData({ ...data, tasks: draft.id ? data.tasks.map((item) => item.id === task.id ? task : item) : [task, ...data.tasks], logs: [...data.logs, createLog(draft.id ? "修改任务" : "创建任务", task, "移动端操作")] });
+    await syncTaskCalendar(task, nextData.settings.calendarAutoWriteEnabled);
     setEditorTask(null); setScreen("home");
   }
 
   async function updateTask(task, patch, action = "修改任务") {
     const nextTask = { ...task, ...patch, updatedAt: new Date().toISOString() };
-    await persistData({ ...data, tasks: data.tasks.map((item) => item.id === task.id ? nextTask : item), logs: [...data.logs, createLog(action, nextTask, "移动端操作")] });
+    const nextData = await persistData({ ...data, tasks: data.tasks.map((item) => item.id === task.id ? nextTask : item), logs: [...data.logs, createLog(action, nextTask, "移动端操作")] });
+    await syncTaskCalendar(nextTask, nextData.settings.calendarAutoWriteEnabled);
   }
 
   async function deleteTask(task) {
     Alert.alert("删除任务", `确定删除“${task.title}”吗？`, [
       { text: "取消", style: "cancel" },
-      { text: "删除", style: "destructive", onPress: async () => { try { await persistData({ ...data, tasks: data.tasks.filter((item) => item.id !== task.id), tombstones: [...data.tombstones, createTombstone("tasks", task.id, "mobile")], logs: [...data.logs, createLog("删除任务", task, "移动端删除")] }); } catch (error) { Alert.alert("删除失败", error.message); } } },
+      { text: "删除", style: "destructive", onPress: async () => { try { const nextData = await persistData({ ...data, tasks: data.tasks.filter((item) => item.id !== task.id), tombstones: [...data.tombstones, createTombstone("tasks", task.id, "mobile")], logs: [...data.logs, createLog("删除任务", task, "移动端删除")] }); if (nextData.settings.calendarAutoWriteEnabled) await removeTaskFromCalendar(task.id); } catch (error) { Alert.alert("删除失败", error.message); } } },
     ]);
   }
 
@@ -235,6 +310,34 @@ function AppContent() {
     }
   }
 
+  async function handleCalendarAutoWriteChange(enabled) {
+    if (enabled) {
+      try {
+        const permission = await requestCalendarPermission();
+        if (!permission.granted) {
+          Alert.alert("日历权限", "请允许 Sherlly 写入手机日历后再开启自动写入。");
+          return;
+        }
+        await ensureWritableCalendar();
+      } catch (error) {
+        Alert.alert("系统日历", error.message);
+        return;
+      }
+    }
+
+    try {
+      const nextData = await persistData({ ...data, settings: { ...data.settings, calendarAutoWriteEnabled: enabled } });
+      if (enabled) {
+        const result = await syncAutoCalendarForTasks(nextData.tasks, true);
+        setMessage(result.failed ? "自动写入已开启，但部分任务写入日历失败" : "自动写入系统日历已开启");
+      } else {
+        setMessage("自动写入系统日历已关闭，已有日历事件不会被删除");
+      }
+    } catch (error) {
+      setMessage(error.message);
+    }
+  }
+
   if (booting) return <LoadingView />;
   if (!auth) return <AuthScreen busy={busy} message={message} onSubmit={handleAuth} />;
   const title = screen === "home" ? "今日工作台" : screen === "tasks" ? "任务看板" : moduleTitles[screen] || "更多功能";
@@ -254,7 +357,7 @@ function AppContent() {
       {screen === "tools" ? <ToolsScreen tools={data.tools} onSave={async (tool, existing) => { const now = new Date().toISOString(); const next = { ...existing, id: existing?.id || createId("tool"), name: tool.name.trim(), path: tool.path.trim(), description: tool.description.trim(), category: tool.category, createdAt: existing?.createdAt || now, updatedAt: now }; await persistData({ ...data, tools: existing ? data.tools.map((item) => item.id === next.id ? next : item) : [next, ...data.tools] }); }} onDelete={(tool) => persistData({ ...data, tools: data.tools.filter((item) => item.id !== tool.id), tombstones: [...data.tombstones, createTombstone("tools", tool.id, "mobile")] })} /> : null}
       {screen === "connections" ? <ConnectionsScreen settings={data.settings} onChange={(settings) => persistData({ ...data, settings })} /> : null}
       {screen === "reminders" ? <RemindersScreen reminders={data.reminders} onSave={async (draft, existing) => { const now = new Date().toISOString(); const next = { ...existing, id: existing?.id || createId("reminder"), title: draft.title.trim(), time: draft.time, days: draft.days, enabled: draft.enabled !== false, repeatEnabled: draft.repeatEnabled !== false, createdAt: existing?.createdAt || now, updatedAt: now }; await persistData({ ...data, reminders: existing ? data.reminders.map((item) => item.id === next.id ? next : item) : [next, ...data.reminders] }); }} onDelete={(reminder) => persistData({ ...data, reminders: data.reminders.filter((item) => item.id !== reminder.id), tombstones: [...data.tombstones, createTombstone("reminders", reminder.id, "mobile")] })} /> : null}
-      {screen === "profile" ? <ProfileScreen auth={auth} revision={revision} conflictPolicy={syncConflictPolicy} onConflictPolicyChange={handleConflictPolicyChange} onRefresh={async () => { try { await refreshData(); setMessage("同步完成"); } catch (error) { setMessage(error.message); } }} onNotifications={async () => { const permission = await requestNotificationPermission(); Alert.alert("通知权限", permission.granted ? "已允许任务提醒" : "通知权限未开启"); }} onCalendar={async () => { try { const permission = await requestCalendarPermission(); if (!permission.granted) throw new Error("日历权限未开启"); const calendar = await ensureWritableCalendar(); Alert.alert("系统日历", `已准备好可写入日历：${calendar.title || "Sherlly"}`); } catch (error) { Alert.alert("系统日历", error.message); } }} onLogout={logout} /> : null}
+      {screen === "profile" ? <ProfileScreen auth={auth} revision={revision} conflictPolicy={syncConflictPolicy} calendarAutoWriteEnabled={data.settings.calendarAutoWriteEnabled} onConflictPolicyChange={handleConflictPolicyChange} onCalendarAutoWriteChange={handleCalendarAutoWriteChange} onRefresh={async () => { try { await refreshData(); setMessage("同步完成"); } catch (error) { setMessage(error.message); } }} onNotifications={async () => { const permission = await requestNotificationPermission(); Alert.alert("通知权限", permission.granted ? "已允许任务提醒" : "通知权限未开启"); }} onCalendar={async () => { try { const permission = await requestCalendarPermission(); if (!permission.granted) throw new Error("日历权限未开启"); const calendar = await ensureWritableCalendar(); Alert.alert("系统日历", `已准备好可写入日历：${calendar.title || "Sherlly"}`); } catch (error) { Alert.alert("系统日历", error.message); } }} onLogout={logout} /> : null}
     </View>
     <View style={styles.tabBar}><TabButton icon="⌂" label="首页" active={screen === "home"} onPress={() => setScreen("home")} /><TabButton icon="☑" label="任务" active={screen === "tasks"} onPress={() => setScreen("tasks")} /><Pressable style={styles.addButton} onPress={() => setEditorTask({})} accessibilityLabel="新增任务"><Text style={styles.addButtonIcon}>＋</Text></Pressable><TabButton icon="•••" label="更多" active={screen === "more"} onPress={() => setScreen("more")} /><TabButton icon="⚙" label="设置" active={screen === "profile"} onPress={() => setScreen("profile")} /></View>
     {editorTask ? <TaskEditor task={editorTask.id ? getTaskDraft(editorTask) : null} onClose={() => setEditorTask(null)} onSave={saveTask} /> : null}
@@ -300,18 +403,27 @@ function HomeScreen({ tasks, onAdd, onEdit, onComplete, onCalendar }) {
 function TaskBoardScreen({ tasks, onEdit, onAdd, onUpdate, onDelete, onCalendar }) {
   const [keyword, setKeyword] = useState(""); const [filter, setFilter] = useState("active");
   const visibleTasks = useMemo(() => tasks.filter((task) => filter === "active" ? isActiveTask(task) : filter === "all" ? true : task.status === filter).filter((task) => `${task.title} ${task.note || ""} ${(task.tags || []).join(" ")}`.toLowerCase().includes(keyword.toLowerCase())).sort((left, right) => getTaskSortTime(left) - getTaskSortTime(right)), [tasks, filter, keyword]);
-  return <View style={styles.screen}><View style={styles.inlineControls}><TextInput style={[styles.input, styles.searchInput]} placeholder="搜索标题、备注或标签" placeholderTextColor={colors.muted} value={keyword} onChangeText={setKeyword} /><Pressable style={styles.smallButton} onPress={onAdd}><Text style={styles.smallButtonText}>新增</Text></Pressable></View><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>{[["active", "未完成"], ["all", "全部"], ...taskStatuses.map((item) => [item.value, item.label])].map(([value, label]) => <Choice key={value} active={filter === value} icon={taskFilterIcons[value] || "•"} label={label} onPress={() => setFilter(value)} />)}</ScrollView><FlatList data={visibleTasks} keyExtractor={(item) => item.id} contentContainerStyle={styles.list} renderItem={({ item }) => <TaskCard task={item} onEdit={onEdit} onComplete={() => onUpdate(item, { status: "done", completedAt: new Date().toISOString() }, "完成任务")} onCalendar={() => onCalendar(item)} onStart={() => onUpdate(item, { status: item.status === "done" ? "todo" : "doing", completedAt: "" }, "开始执行")} onStatusChange={(status) => onUpdate(item, { status, completedAt: status === "done" ? new Date().toISOString() : "" }, "切换任务状态")} onDelete={() => onDelete(item)} />} ListEmptyComponent={<EmptyHome onAdd={onAdd} />} /></View>;
+  return <View style={styles.screen}><View style={styles.inlineControls}><TextInput style={[styles.input, styles.searchInput]} placeholder="搜索标题、备注或标签" placeholderTextColor={colors.muted} value={keyword} onChangeText={setKeyword} /><Pressable style={styles.smallButton} onPress={onAdd}><Text style={styles.smallButtonText}>新增</Text></Pressable></View><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>{[["active", "未完成"], ["all", "全部"], ...taskStatuses.map((item) => [item.value, item.label])].map(([value, label]) => <Choice key={value} active={filter === value} icon={taskFilterIcons[value] || "•"} label={label} onPress={() => setFilter(value)} />)}</ScrollView><FlatList data={visibleTasks} keyExtractor={(item) => item.id} contentContainerStyle={styles.list} renderItem={({ item }) => <TaskCard task={item} onEdit={onEdit} onComplete={() => onUpdate(item, { status: "done", completedAt: new Date().toISOString() }, "完成任务")} onCalendar={() => onCalendar(item)} onStart={() => onUpdate(item, { status: item.status === "done" ? "todo" : "doing", completedAt: "" }, item.status === "done" ? "重新开始" : "开始执行")} onStatusChange={(status) => onUpdate(item, { status, completedAt: status === "done" ? new Date().toISOString() : "" }, status === "done" ? "完成任务" : "切换任务状态")} onDelete={() => onDelete(item)} />} ListEmptyComponent={<EmptyHome onAdd={onAdd} />} /></View>;
 }
 
 function TaskCard({ task, onEdit, onComplete, onCalendar, onStart, onStatusChange, onDelete }) {
   const reminderWindow = getTaskReminderWindow(task); const overdue = isOverdue(task); const progress = getDailyProgress(task);
-  return <View style={styles.taskCard}><Pressable style={styles.taskMain} onPress={() => onEdit(task)}><View style={styles.taskTitleRow}><Text style={styles.taskTitle}>{task.title}</Text><Text style={[styles.priority, task.priority === "high" && styles.priorityHigh]}>{getPriorityMeta(task.priority).label}</Text></View><Text style={[styles.taskMeta, overdue && styles.dangerText]}>{getStatusMeta(task.status).label}{task.dueAt ? ` · 截止 ${formatDate(task.dueAt)}` : " · 未设置截止时间"}</Text>{task.owner ? <Text style={styles.taskMeta}>负责人：{task.owner}</Text> : null}{reminderWindow.reminderStartAt ? <Text style={styles.reminderMeta}>持续提醒：{formatDate(reminderWindow.reminderStartAt)} - {formatDate(reminderWindow.reminderEndAt)}</Text> : null}{task.dailySlots?.length ? <Text style={styles.reminderMeta}>每日进度：{progress.completed}/{progress.total}</Text> : null}{task.note ? <Text style={styles.taskNote} numberOfLines={2}>{task.note}</Text> : null}</Pressable><View style={styles.taskActions}>{onStatusChange ? <Pressable style={styles.actionButton} onPress={() => onStatusChange(task.status === "done" ? "todo" : "done")}><Text style={styles.actionText}>{task.status === "done" ? "重开" : "完成"}</Text></Pressable> : <Pressable style={styles.actionButton} onPress={onComplete}><Text style={styles.actionText}>完成</Text></Pressable>}{onStart ? <Pressable style={styles.actionButton} onPress={onStart}><Text style={styles.actionText}>{task.status === "doing" ? "继续" : "开始"}</Text></Pressable> : null}<Pressable style={styles.actionButton} onPress={onCalendar}><Text style={styles.actionText}>日历</Text></Pressable>{onDelete ? <Pressable style={[styles.actionButton, styles.dangerButton]} onPress={onDelete}><Text style={styles.dangerText}>删除</Text></Pressable> : null}</View></View>;
+  return <View style={styles.taskCard}><Pressable style={styles.taskMain} onPress={() => onEdit(task)}><View style={styles.taskTitleRow}><Text style={styles.taskTitle}>{task.title}</Text><Text style={[styles.priority, task.priority === "high" && styles.priorityHigh]}>{getPriorityMeta(task.priority).label}</Text></View><Text style={[styles.taskMeta, overdue && styles.dangerText]}>{getStatusMeta(task.status).label}{task.dueAt ? ` · 截止 ${formatDate(task.dueAt)}` : " · 未设置截止时间"}</Text>{task.owner ? <Text style={styles.taskMeta}>负责人：{task.owner}</Text> : null}{reminderWindow.reminderStartAt ? <Text style={styles.reminderMeta}>持续提醒：{formatDate(reminderWindow.reminderStartAt)} - {formatDate(reminderWindow.reminderEndAt)}</Text> : null}{task.dailySlots?.length ? <Text style={styles.reminderMeta}>每日进度：{progress.completed}/{progress.total}</Text> : null}{task.note ? <Text style={styles.taskNote} numberOfLines={2}>{task.note}</Text> : null}</Pressable><View style={styles.taskActions}>{onStatusChange ? <Pressable style={styles.actionButton} onPress={() => onStatusChange(task.status === "done" ? "todo" : "done")}><Text style={styles.actionText}>{task.status === "done" ? "重新开始" : "完成"}</Text></Pressable> : <Pressable style={styles.actionButton} onPress={onComplete}><Text style={styles.actionText}>完成</Text></Pressable>}{onStart ? <Pressable style={styles.actionButton} onPress={onStart}><Text style={styles.actionText}>{task.status === "done" ? "重新开始" : task.status === "doing" ? "继续" : "开始执行"}</Text></Pressable> : null}<Pressable style={styles.actionButton} onPress={onCalendar}><Text style={styles.actionText}>日历</Text></Pressable>{onDelete ? <Pressable style={[styles.actionButton, styles.dangerButton]} onPress={onDelete}><Text style={styles.dangerText}>删除</Text></Pressable> : null}</View></View>;
 }
 
 function EmptyHome({ onAdd }) { return <View style={styles.emptyState}><Text style={styles.emptyTitle}>还没有待办</Text><Text style={styles.muted}>把第一件事记下来，Sherlly 会按时间提醒你。</Text><Pressable style={styles.primaryButton} onPress={onAdd}><Text style={styles.primaryButtonText}>新增任务</Text></Pressable></View>; }
 
 function TaskEditor({ task, onClose, onSave }) {
-  const [title, setTitle] = useState(task?.title || ""); const [note, setNote] = useState(task?.note || ""); const [owner, setOwner] = useState(task?.owner || ""); const [tags, setTags] = useState(task?.tags || ""); const [priority, setPriority] = useState(task?.priority || "normal"); const [status, setStatus] = useState(task?.status || "todo"); const [workDomain, setWorkDomain] = useState(task?.workDomain || "other"); const [waitingFor, setWaitingFor] = useState(task?.waitingFor || ""); const [dueAt, setDueAt] = useState(parseDateInput(task?.dueAt)); const [dailySlotValues, setDailySlotValues] = useState(task?.dailySlotValues || []); const [pickerVisible, setPickerVisible] = useState(false); const [saving, setSaving] = useState(false);
-  async function submit() { if (!title.trim()) return Alert.alert("还差一步", "请填写任务标题"); setSaving(true); try { await onSave({ ...(task || {}), title: title.trim(), note: note.trim(), owner: owner.trim(), tags, priority, status, workDomain, waitingFor: waitingFor.trim(), dueAt: dueAt?.toISOString() || "", dailySlotValues, source: task?.source || "手机速记" }); } catch (error) { Alert.alert("保存失败", error.message); } finally { setSaving(false); } }
-  return <Modal visible transparent animationType="slide" onRequestClose={onClose}><View style={styles.modalBackdrop}><KeyboardAvoidingView style={styles.modalKeyboard} behavior={Platform.OS === "ios" ? "padding" : undefined}><View style={styles.editorCard}><View style={styles.modalHeader}><Text style={styles.modalTitle}>{task ? "编辑任务" : "新增任务"}</Text><Pressable onPress={onClose}><Text style={styles.closeText}>关闭</Text></Pressable></View><ScrollView contentContainerStyle={styles.editorContent}><Field label="标题"><TextInput style={styles.input} value={title} onChangeText={setTitle} placeholder="例如：跟进客户报价" placeholderTextColor={colors.muted} /></Field><Field label="备注"><TextInput style={[styles.input, styles.multiline]} multiline value={note} onChangeText={setNote} placeholder="补充上下文、交付标准或下一步" placeholderTextColor={colors.muted} /></Field><Field label="负责人"><TextInput style={styles.input} value={owner} onChangeText={setOwner} placeholder="自己 / 同事 / 客户" placeholderTextColor={colors.muted} /></Field><Field label="标签"><TextInput style={styles.input} value={tags} onChangeText={setTags} placeholder="用逗号分隔" placeholderTextColor={colors.muted} /></Field><Field label="优先级"><ChoiceRow items={priorities} value={priority} onChange={setPriority} /></Field><Field label="状态"><ChoiceRow items={taskStatuses} value={status} onChange={setStatus} /></Field><Field label="工作领域"><ChoiceRow items={workDomains} value={workDomain} onChange={setWorkDomain} /></Field>{status === "waiting" ? <Field label="等待谁或什么"><TextInput style={styles.input} value={waitingFor} onChangeText={setWaitingFor} placeholder="例如：客户确认" placeholderTextColor={colors.muted} /></Field> : null}<Field label="截止时间"><Pressable style={styles.dateButton} onPress={() => setPickerVisible(true)}><Text style={styles.dateText}>{dueAt ? formatDate(dueAt) : "不设置截止时间"}</Text></Pressable>{dueAt ? <Pressable onPress={() => setDueAt(null)}><Text style={styles.linkText}>清除截止时间</Text></Pressable> : null}</Field><Field label="每日执行时段"><View style={styles.wrapRow}>{dailySlots.map((slot) => <Choice key={slot.value} active={dailySlotValues.includes(slot.value)} label={slot.label} onPress={() => setDailySlotValues((current) => current.includes(slot.value) ? current.filter((value) => value !== slot.value) : [...current, slot.value])} />)}</View></Field>{pickerVisible ? <DateTimePicker value={dueAt || new Date(Date.now() + 60 * 60 * 1000)} mode="datetime" display={Platform.OS === "ios" ? "spinner" : "default"} onChange={(event, date) => { setPickerVisible(false); if (date && event?.type !== "dismissed") setDueAt(date); }} /> : null}<Pressable style={styles.primaryButton} disabled={saving} onPress={submit}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>保存任务</Text>}</Pressable></ScrollView></View></KeyboardAvoidingView></View></Modal>;
+  const [title, setTitle] = useState(task?.title || ""); const [note, setNote] = useState(task?.note || ""); const [owner, setOwner] = useState(task?.owner || ""); const [tags, setTags] = useState(task?.tags || ""); const [priority, setPriority] = useState(task?.priority || "normal"); const [status, setStatus] = useState(task?.status || "todo"); const [workDomain, setWorkDomain] = useState(task?.workDomain || "other"); const [waitingFor, setWaitingFor] = useState(task?.waitingFor || ""); const [dueAt, setDueAt] = useState(parseDateInput(task?.dueAt)); const [reminderStartAt, setReminderStartAt] = useState(parseDateInput(task?.reminderStartAt)); const [reminderEndAt, setReminderEndAt] = useState(parseDateInput(task?.reminderEndAt)); const [dailySlotValues, setDailySlotValues] = useState(task?.dailySlotValues || []); const [pickerField, setPickerField] = useState(""); const [saving, setSaving] = useState(false);
+  const pickerValue = pickerField === "dueAt" ? dueAt : pickerField === "reminderStartAt" ? reminderStartAt : reminderEndAt;
+  function openPicker(field) { setPickerField(field); }
+  function handlePickerChange(event, date) { const field = pickerField; setPickerField(""); if (!date || event?.type === "dismissed") return; if (field === "dueAt") setDueAt(date); if (field === "reminderStartAt") setReminderStartAt(date); if (field === "reminderEndAt") setReminderEndAt(date); }
+  async function submit() {
+    if (!title.trim()) return Alert.alert("还差一步", "请填写任务标题");
+    if (Boolean(reminderStartAt) !== Boolean(reminderEndAt)) return Alert.alert("提醒时间不完整", "请同时设置提醒开始时间和提醒结束时间，或都不设置。");
+    if (reminderStartAt && reminderEndAt && reminderEndAt.getTime() <= reminderStartAt.getTime()) return Alert.alert("提醒时间无效", "提醒结束时间必须晚于开始时间。");
+    setSaving(true);
+    try { await onSave({ ...(task || {}), title: title.trim(), note: note.trim(), owner: owner.trim(), tags, priority, status, workDomain, waitingFor: waitingFor.trim(), dueAt: dueAt?.toISOString() || "", reminderStartAt: reminderStartAt?.toISOString() || "", reminderEndAt: reminderEndAt?.toISOString() || "", dailySlotValues, source: task?.source || "手机速记" }); } catch (error) { Alert.alert("保存失败", error.message); } finally { setSaving(false); }
+  }
+  return <Modal visible transparent animationType="slide" onRequestClose={onClose}><View style={styles.modalBackdrop}><KeyboardAvoidingView style={styles.modalKeyboard} behavior={Platform.OS === "ios" ? "padding" : undefined}><View style={styles.editorCard}><View style={styles.modalHeader}><Text style={styles.modalTitle}>{task ? "编辑任务" : "新增任务"}</Text><Pressable onPress={onClose}><Text style={styles.closeText}>关闭</Text></Pressable></View><ScrollView contentContainerStyle={styles.editorContent}><Field label="标题"><TextInput style={styles.input} value={title} onChangeText={setTitle} placeholder="例如：跟进客户报价" placeholderTextColor={colors.muted} /></Field><Field label="备注"><TextInput style={[styles.input, styles.multiline]} multiline value={note} onChangeText={setNote} placeholder="补充上下文、交付标准或下一步" placeholderTextColor={colors.muted} /></Field><Field label="负责人"><TextInput style={styles.input} value={owner} onChangeText={setOwner} placeholder="自己 / 同事 / 客户" placeholderTextColor={colors.muted} /></Field><Field label="标签"><TextInput style={styles.input} value={tags} onChangeText={setTags} placeholder="用逗号分隔" placeholderTextColor={colors.muted} /></Field><Field label="优先级"><ChoiceRow items={priorities} value={priority} onChange={setPriority} /></Field><Field label="状态"><ChoiceRow items={taskStatuses} value={status} onChange={setStatus} /></Field><Field label="工作领域"><ChoiceRow items={workDomains} value={workDomain} onChange={setWorkDomain} /></Field>{status === "waiting" ? <Field label="等待谁或什么"><TextInput style={styles.input} value={waitingFor} onChangeText={setWaitingFor} placeholder="例如：客户确认" placeholderTextColor={colors.muted} /></Field> : null}<Field label="截止时间"><Pressable style={styles.dateButton} onPress={() => openPicker("dueAt")}><Text style={styles.dateText}>{dueAt ? formatDate(dueAt) : "不设置截止时间"}</Text></Pressable>{dueAt ? <Pressable onPress={() => setDueAt(null)}><Text style={styles.linkText}>清除截止时间</Text></Pressable> : null}</Field><Field label="提醒开始时间"><Pressable style={styles.dateButton} onPress={() => openPicker("reminderStartAt")}><Text style={styles.dateText}>{reminderStartAt ? formatDate(reminderStartAt) : "不设置提醒开始时间"}</Text></Pressable>{reminderStartAt ? <Pressable onPress={() => setReminderStartAt(null)}><Text style={styles.linkText}>清除提醒开始时间</Text></Pressable> : null}</Field><Field label="提醒结束时间"><Pressable style={styles.dateButton} onPress={() => openPicker("reminderEndAt")}><Text style={styles.dateText}>{reminderEndAt ? formatDate(reminderEndAt) : "不设置提醒结束时间"}</Text></Pressable>{reminderEndAt ? <Pressable onPress={() => setReminderEndAt(null)}><Text style={styles.linkText}>清除提醒结束时间</Text></Pressable> : null}</Field><Field label="每日执行时段"><View style={styles.wrapRow}>{dailySlots.map((slot) => <Choice key={slot.value} active={dailySlotValues.includes(slot.value)} label={slot.label} onPress={() => setDailySlotValues((current) => current.includes(slot.value) ? current.filter((value) => value !== slot.value) : [...current, slot.value])} />)}</View></Field>{pickerField ? <DateTimePicker value={pickerValue || new Date(Date.now() + 60 * 60 * 1000)} mode="datetime" display={Platform.OS === "ios" ? "spinner" : "default"} onChange={handlePickerChange} /> : null}<Pressable style={styles.primaryButton} disabled={saving} onPress={submit}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>保存任务</Text>}</Pressable></ScrollView></View></KeyboardAvoidingView></View></Modal>;
 }

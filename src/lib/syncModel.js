@@ -22,6 +22,7 @@ export const DEFAULT_SYNC_DATA = Object.freeze({
   settings: {
     soundEnabled: true,
     clipboardCaptureEnabled: false,
+    calendarAutoWriteEnabled: false,
     ftpClientPath: DEFAULT_FTP_CLIENT_PATH,
     externalConnections: [],
   },

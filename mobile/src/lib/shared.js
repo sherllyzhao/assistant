@@ -28,6 +28,7 @@ export {
   normalizeTaskRepeat,
   normalizeVaultItem,
   priorities,
+  reactivateRecurringTask,
   taskStatuses,
   toolCategories,
   workDomains,

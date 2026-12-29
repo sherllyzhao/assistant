@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Calendar from "expo-calendar";
+import { getPriorityMeta } from "./shared.js";
 import { getLocalCalendarDetails, isWritableCalendar } from "./calendarPolicy.js";
 
 const EVENT_KEY_PREFIX = "sherlly.mobile.calendar-event:";
@@ -10,8 +11,11 @@ function getEventKey(taskId) {
 }
 
 function getEventDetails(task) {
-  const start = new Date(task.reminderEndAt || task.dueAt || Date.now());
-  const end = new Date(start.getTime() + 30 * 60 * 1000);
+  const start = new Date(task.reminderStartAt || task.dueAt);
+  const end = task.reminderEndAt
+    ? new Date(task.reminderEndAt)
+    : new Date(start.getTime() + 30 * 60 * 1000);
+  const reminderMinutes = getPriorityMeta(task.priority).reminderMinutes;
 
   return {
     title: task.title || "Sherlly 任务",
@@ -19,7 +23,7 @@ function getEventDetails(task) {
     startDate: start,
     endDate: end,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    alarms: [{ relativeOffset: -10 }],
+    alarms: [{ relativeOffset: -reminderMinutes }],
   };
 }
 
@@ -79,6 +83,16 @@ export async function ensureWritableCalendar() {
 }
 
 export async function addTaskToCalendar(task) {
+  const start = new Date(task?.reminderStartAt || task?.dueAt || "");
+  const end = task?.reminderEndAt ? new Date(task.reminderEndAt) : null;
+
+  if (!Number.isFinite(start.getTime())) {
+    throw new Error("请先给任务设置截止时间或提醒开始时间");
+  }
+  if (end && (!Number.isFinite(end.getTime()) || end.getTime() <= start.getTime())) {
+    throw new Error("提醒结束时间必须晚于开始时间");
+  }
+
   const permission = await requestCalendarPermission();
 
   if (!permission.granted) {

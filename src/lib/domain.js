@@ -1378,6 +1378,19 @@ export function shouldReactivateRecurringTask(task, date = new Date()) {
   return getLocalDateKey(lastCompletionTime ? new Date(lastCompletionTime) : date) !== getLocalDateKey(date);
 }
 
+export function reactivateRecurringTask(task, date = new Date()) {
+  if (!shouldReactivateRecurringTask(task, date)) {
+    return task;
+  }
+
+  return {
+    ...task,
+    status: "todo",
+    completedAt: "",
+    updatedAt: date.toISOString(),
+  };
+}
+
 function getDailySlotReminderRecordDateKey(record) {
   const time = getFiniteTime(record?.remindedAt || record);
 
