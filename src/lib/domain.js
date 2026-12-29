@@ -1360,6 +1360,24 @@ export function getTaskCompletionsForDate(task, date = new Date()) {
   return records.filter((record) => getLocalDateKey(record.completedAt || record) === dateKey);
 }
 
+export function shouldReactivateRecurringTask(task, date = new Date()) {
+  if (task?.status !== "done" || !getTaskDailySlots(task).length || !isTaskScheduledOnDate(task, date)) {
+    return false;
+  }
+
+  const completionTimes = [
+    task.completedAt,
+    task.updatedAt,
+    task.createdAt,
+    ...(Array.isArray(task.completionRecords) ? task.completionRecords : []),
+  ]
+    .map((value) => getFiniteTime(value?.completedAt || value))
+    .filter(Number.isFinite);
+  const lastCompletionTime = Math.max(...completionTimes, 0);
+
+  return getLocalDateKey(lastCompletionTime ? new Date(lastCompletionTime) : date) !== getLocalDateKey(date);
+}
+
 function getDailySlotReminderRecordDateKey(record) {
   const time = getFiniteTime(record?.remindedAt || record);
 

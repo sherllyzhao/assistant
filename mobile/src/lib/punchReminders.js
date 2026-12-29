@@ -1,3 +1,5 @@
+import { isChinaHolidayDate } from "./chinaHolidays.js";
+
 export const PUNCH_ENDPOINT = "https://hr.china9.cn/index.php/baseapi/punchcard/userinformation";
 export const PUNCH_LABELS = ["早上签到", "中午签退", "晚上签退"];
 export const DEFAULT_PUNCH_SETTINGS = { enabled: false, days: [1, 2, 3, 4, 5], times: ["08:38", "12:00", "17:40"] };
@@ -85,17 +87,18 @@ export function createPunchSnapshot(settings, result = {}, now = Date.now()) {
   const currentSettings = normalizePunchSettings(settings) || DEFAULT_PUNCH_SETTINGS;
   const { date, time, day } = getBeijingCalendar(now);
   const current = result.date === date || result.blocked ? result : {};
+  const holiday = isChinaHolidayDate(date);
   return {
     settings: currentSettings,
     configured: Boolean(result.configured),
     error: current.error || "",
     blocked: Boolean(current.blocked),
     checkedAt: current.date === date ? current.checkedAt : undefined,
-    today: currentSettings.days.includes(day),
+    today: currentSettings.days.includes(day) && !holiday,
     slots: PUNCH_LABELS.map((label, index) => ({
       label,
       at: currentSettings.times[index],
-      due: time >= currentSettings.times[index],
+      due: !holiday && time >= currentSettings.times[index],
       checked: current.date === date && current.checkedTime >= currentSettings.times[index],
       punched: current.records?.[index] || null,
     })),

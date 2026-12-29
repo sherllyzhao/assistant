@@ -353,6 +353,58 @@ describe("account data sync", () => {
     ]);
   });
 
+  it("accepts cloud defaults when local-wins uploads a legacy pending snapshot", async () => {
+    api.setSyncConflictPolicy("local-wins");
+    fetchMock.mockResolvedValueOnce(json(snapshot(7)))
+      .mockResolvedValueOnce(json(snapshot(8)))
+      .mockImplementationOnce(async (_url, options) =>
+        json(await createSyncEnvelope(JSON.parse(options.body).data, { revision: 9 })));
+    await session.refresh();
+    storage.setItem(key, JSON.stringify({ tasks: [{ id: "local" }], settings: { soundEnabled: false } }));
+
+    await expect(session.refresh()).resolves.toMatchObject({ revision: 9 });
+    const submitted = JSON.parse(fetchMock.mock.calls[2][1].body).data;
+    expect(submitted.settings).toMatchObject({ soundEnabled: false, clipboardCaptureEnabled: false });
+    expect(submitted.tombstones).toEqual([expect.objectContaining({ entityType: "tasks", entityId: "existing" })]);
+    expect(storage.getItem(key)).toBeNull();
+    expect(api.getSyncStatus(scope)).toMatchObject({ status: "synced", revision: 9 });
+  });
+
+  it.each([false, true])("keeps mismatched data pending and allows retry (conflict: %s)", async (conflict) => {
+    api.setSyncConflictPolicy("local-wins");
+    const local = normalizeSyncData({
+      tasks: [{ id: "existing", title: "private task" }],
+      settings: { clipboardCaptureEnabled: true, ftpClientPath: "private path" },
+    });
+    fetchMock.mockResolvedValueOnce(json(snapshot(7))).mockResolvedValueOnce(json(snapshot(8)));
+    if (conflict) fetchMock.mockResolvedValueOnce(json({ envelope: snapshot(9) }, 409));
+    fetchMock.mockResolvedValueOnce(json(snapshot(9)))
+      .mockResolvedValueOnce(json(snapshot(9))).mockResolvedValueOnce(json(snapshot(10, local)));
+    await session.refresh();
+    const previous = api.getSyncStatus(scope);
+    storage.setItem(key, JSON.stringify(local));
+
+    const message = "云端保存回执与提交的数据不一致（任务、设置）";
+    await expect(session.refresh()).rejects.toMatchObject({ message });
+    expect(api.getSyncStatus(scope)).toEqual({ ...previous, status: "offline-pending", message });
+    expect(JSON.parse(storage.getItem(key))).toEqual(local);
+    await expect(session.refresh()).resolves.toMatchObject({ revision: 10 });
+    expect(storage.getItem(key)).toBeNull();
+    expect(api.getSyncStatus(scope)).toMatchObject({ status: "synced", message: "", revision: 10 });
+  });
+
+  it("shows only the mismatch category when startup falls back to a pending local copy", async () => {
+    api.setSyncConflictPolicy("local-wins");
+    storage.setItem(key, JSON.stringify({ tasks: [{ id: "existing", title: "private task" }] }));
+    fetchMock.mockResolvedValueOnce(json(snapshot(7))).mockResolvedValueOnce(json(snapshot(8)));
+
+    await expect(session.refresh()).resolves.toMatchObject({ pending: true });
+    expect(api.getSyncStatus(scope)).toMatchObject({
+      status: "offline-pending", message: "云端保存回执与提交的数据不一致（任务）",
+    });
+    expect(storage.getItem(key)).not.toBeNull();
+  });
+
   it("keeps local edits during a poll and applies the merged write result", async () => {
     const edited = normalizeSyncData({ tasks: [{ id: "existing" }, { id: "local" }] });
     const cloud = normalizeSyncData({ tasks: [{ id: "existing" }, { id: "remote" }] });

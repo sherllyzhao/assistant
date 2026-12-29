@@ -1,6 +1,7 @@
 import * as Notifications from "expo-notifications";
 import { buildTaskReminderSchedule, getTaskNotificationPrefix } from "./reminderSchedule.js";
 import { getBeijingCalendar } from "./punchReminders.js";
+import { isChinaHolidayDate } from "./chinaHolidays.js";
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -96,7 +97,8 @@ export async function schedulePunchNotifications(settings, now = new Date()) {
   const beijingBase = new Date(base.getTime() + BEIJING_OFFSET_MS);
   for (let offset = 0; offset < 8; offset += 1) {
     const date = new Date(Date.UTC(beijingBase.getUTCFullYear(), beijingBase.getUTCMonth(), beijingBase.getUTCDate() + offset));
-    if (!settings.days.includes(date.getUTCDay())) continue;
+    const dateKey = date.toISOString().slice(0, 10);
+    if (!settings.days.includes(date.getUTCDay()) || isChinaHolidayDate(dateKey)) continue;
     for (const time of settings.times) {
       const [hours, minutes] = time.split(":").map(Number);
       const triggerDate = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), hours, minutes) - BEIJING_OFFSET_MS);

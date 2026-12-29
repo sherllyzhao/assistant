@@ -84,6 +84,7 @@ import {
   getTaskReminderWindow,
   isActiveTask,
   isFollowUpDue,
+  shouldReactivateRecurringTask,
   shouldRemindFollowUp,
   isOverdue,
   launchActionTypes,
@@ -934,8 +935,23 @@ function App() {
       const remindedFollowUpTaskIds = [];
       const remindedCandidateIds = [];
       const dailySlotRemindersByTaskId = new Map();
+      const reactivatedTasksById = new Map();
+      const tasksForCheck = data.tasks.map((task) => {
+        if (!shouldReactivateRecurringTask(task, now)) {
+          return task;
+        }
 
-      for (const task of data.tasks) {
+        const reactivatedTask = {
+          ...task,
+          status: "todo",
+          completedAt: "",
+          updatedAt: now.toISOString(),
+        };
+        reactivatedTasksById.set(task.id, reactivatedTask);
+        return reactivatedTask;
+      });
+
+      for (const task of tasksForCheck) {
         if (shouldRemindTask(task, now)) {
           const reminderWindowLabel = formatReminderWindow(task);
           remindedTaskIds.push(task.id);
@@ -998,17 +1014,18 @@ function App() {
         }
       }
 
-      if (remindedTaskIds.length === 0 && remindedFollowUpTaskIds.length === 0 && remindedCandidateIds.length === 0 && dailySlotRemindersByTaskId.size === 0) {
+      if (reactivatedTasksById.size === 0 && remindedTaskIds.length === 0 && remindedFollowUpTaskIds.length === 0 && remindedCandidateIds.length === 0 && dailySlotRemindersByTaskId.size === 0) {
         return;
       }
 
       setData((current) => ({
         ...current,
         tasks: current.tasks.map((task) => {
+          const reactivatedTask = reactivatedTasksById.get(task.id);
           const dailySlotReminder = dailySlotRemindersByTaskId.get(task.id);
           const taskWithDueReminder = remindedTaskIds.includes(task.id)
-            ? { ...task, lastRemindedAt: now.toISOString() }
-            : task;
+            ? { ...(reactivatedTask || task), lastRemindedAt: now.toISOString() }
+            : reactivatedTask || task;
           const taskWithFollowUpReminder = remindedFollowUpTaskIds.includes(task.id)
             ? { ...taskWithDueReminder, lastFollowUpRemindedAt: now.toISOString() }
             : taskWithDueReminder;
@@ -1028,6 +1045,14 @@ function App() {
             updatedAt: now.toISOString(),
           };
         }),
+        logs: reactivatedTasksById.size > 0
+          ? [
+              ...current.logs,
+              ...[...reactivatedTasksById.values()].map((task) =>
+                createLog("恢复周期任务", task, "到达新的周期日期，已自动恢复为待办", now),
+              ),
+            ]
+          : current.logs,
         candidates: current.candidates.map((candidate) =>
           remindedCandidateIds.includes(candidate.id)
             ? { ...candidate, remindedAt: now.toISOString() }

@@ -7,6 +7,7 @@ import {
   getPendingDailySlotReminder,
   isTaskScheduledOnDate,
   normalizeTaskRepeat,
+  shouldReactivateRecurringTask,
   shouldRemindTask,
 } from "./domain.js";
 
@@ -93,5 +94,20 @@ describe("task repeat schedules", () => {
     expect(getDailyProgress(completed, now)).toMatchObject({ isReached: true, available: 0 });
     expect(getPendingDailySlotReminder(completed, now)).toBeNull();
     expect(getPendingDailySlotReminder(completed, new Date(2026, 11, 9, 8))?.value).toBe("morning");
+  });
+
+  it("reactivates a completed recurring task on the next scheduled date", () => {
+    const task = createTask({
+      title: "周一复核",
+      repeatMode: "weekly",
+      repeatWeekdays: [1],
+      dailySlotValues: ["morning"],
+      status: "done",
+    }, new Date(2026, 11, 7, 8));
+
+    expect(shouldReactivateRecurringTask(task, new Date(2026, 11, 7, 9))).toBe(false);
+    expect(shouldReactivateRecurringTask(task, new Date(2026, 11, 14, 8))).toBe(true);
+    expect(shouldReactivateRecurringTask(task, new Date(2026, 11, 15, 8))).toBe(false);
+    expect(shouldReactivateRecurringTask({ ...task, status: "cancelled" }, new Date(2026, 11, 14, 8))).toBe(false);
   });
 });

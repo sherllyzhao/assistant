@@ -38,6 +38,15 @@ describe("mobile punch reminders", () => {
     expect(snapshot.slots.map((slot) => [slot.due, slot.punched])).toEqual([[true, "08:38"], [true, null], [false, null]]);
   });
 
+  it("skips statutory holidays but keeps make-up workdays eligible", () => {
+    const holiday = createPunchSnapshot({ enabled: true, days: [4, 6], times: ["08:38", "12:00", "17:40"] }, {}, Date.UTC(2026, 9, 1, 4, 30));
+    const makeUpWorkday = createPunchSnapshot({ enabled: true, days: [4, 6], times: ["08:38", "12:00", "17:40"] }, {}, Date.UTC(2026, 9, 10, 4, 30));
+    expect(holiday.today).toBe(false);
+    expect(holiday.slots.every((slot) => slot.due === false)).toBe(true);
+    expect(makeUpWorkday.today).toBe(true);
+    expect(makeUpWorkday.slots[0].due).toBe(true);
+  });
+
   it("turns HR authorization failures into a blocked state", async () => {
     const result = await queryPunches("PHPSESSID=abc", "token", "2026-12-29", async () => ({ status: 403, ok: false, json: async () => ({}) }));
     expect(result.blocked).toBe(true);

@@ -1,3 +1,5 @@
+import { DEFAULT_FTP_CLIENT_PATH } from "./domain.js";
+
 export const SYNC_SCHEMA_VERSION = 5;
 export const MAX_SYNC_LOGS = 20;
 export const EMBEDDED_IMAGE_LIMITS = Object.freeze({
@@ -20,6 +22,7 @@ export const DEFAULT_SYNC_DATA = Object.freeze({
   settings: {
     soundEnabled: true,
     clipboardCaptureEnabled: false,
+    ftpClientPath: DEFAULT_FTP_CLIENT_PATH,
     externalConnections: [],
   },
 });
@@ -280,8 +283,26 @@ export function parseSyncWriteResponse(body, data, baseRevision, { allowLegacy, 
   if (body.revision !== undefined && envelope.revision !== baseRevision && envelope.revision !== baseRevision + 1) {
     throw new Error("云端保存返回的版本不匹配");
   }
-  if (stableStringify(normalize(envelope.data)) !== stableStringify(normalize(data))) {
-    throw new Error("云端保存回执与提交的数据不一致");
+  const acknowledged = normalize(envelope.data);
+  const submitted = normalize(data);
+  if (stableStringify(acknowledged) !== stableStringify(submitted)) {
+    const categories = {
+      tasks: "任务",
+      candidates: "候选",
+      logs: "日志",
+      vaultItems: "安全速记",
+      tools: "工具",
+      habits: "习惯",
+      vaultCandidates: "安全速记候选",
+      reminders: "提醒",
+      notes: "笔记",
+      tombstones: "删除记录",
+      settings: "设置",
+    };
+    const differences = Object.keys(categories)
+      .filter((key) => stableStringify(acknowledged[key]) !== stableStringify(submitted[key]))
+      .map((key) => categories[key]);
+    throw new Error(`云端保存回执与提交的数据不一致（${differences.join("、") || "数据"}）`);
   }
   return envelope;
 }

@@ -1,4 +1,5 @@
 import { normalizeReminderDefinitions } from "./syncModel.js";
+import { isChinaHolidayDate } from "./chinaHolidays.js";
 
 const browserReminderStorageKey = "sherlly-assistant:browser-reminders:v1";
 const legacyReminderTimestamp = new Date(0).toISOString();
@@ -48,6 +49,7 @@ function checkBrowserReminders() {
   let changed = false;
   const reminders = readBrowserRuntimeReminders().map((reminder) => {
     if (!reminder.enabled || reminder.completedDate === getLocalDateKey(now)
+      || isChinaHolidayDate(getLocalDateKey(now))
       || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(reminder.time)
       || reminder.time > time || !reminder.days?.includes(now.getDay())) return reminder;
 

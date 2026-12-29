@@ -1,9 +1,11 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
+const { isChinaHolidayDate } = require("./chinaHolidays.cjs");
 
 function isRecurringReminderDue(reminder, now = new Date()) {
   if (!reminder || reminder.enabled !== true) return false;
+  if (isChinaHolidayDate(getLocalDateKey(now))) return false;
   const [hour, minute] = String(reminder.time || "").split(":").map(Number);
   const days = Array.isArray(reminder.days) ? reminder.days : [];
   return Number.isInteger(hour) && hour >= 0 && hour <= 23

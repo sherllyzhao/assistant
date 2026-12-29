@@ -85,7 +85,7 @@ export function RemindersPanel({ error: runtimeError = "", onDelete, onSave, rem
           <p className="eyebrow">Daily reminders</p>
           <h2>每日提醒</h2>
         </div>
-        <span className="reminders-runtime-note">关闭窗口后转入托盘；退出 Sherlly 后暂停</span>
+        <span className="reminders-runtime-note">关闭窗口后转入托盘；法定放假日不提醒，调休补班日按周几设置执行</span>
       </div>
       {error || runtimeError ? <p className="sync-error-banner" role="alert">{error || runtimeError}</p> : null}
 

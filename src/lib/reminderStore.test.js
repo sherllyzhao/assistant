@@ -163,6 +163,18 @@ describe.each(["desktop", "browser"])("%s recurring reminders", (platform) => {
     expect(driver.notifications).toEqual(["打卡-早"]);
   });
 
+  it("skips reminders on Chinese statutory holiday dates", async () => {
+    const holiday = new Date(2026, 9, 1, 10, 0);
+    const driver = await createDriver(platform, reminder({ days: [0, 1, 2, 3, 4, 5, 6] }), holiday);
+    expect(driver.notifications).toEqual([]);
+  });
+
+  it("keeps make-up workdays eligible when their weekday is selected", async () => {
+    const makeUpWorkday = new Date(2026, 9, 10, 10, 0);
+    const driver = await createDriver(platform, reminder({ days: [0, 1, 2, 3, 4, 5, 6] }), makeUpWorkday);
+    expect(driver.notifications).toEqual(["打卡-早"]);
+  });
+
   it("does not replay a previous scheduled day on an unselected weekday", async () => {
     const driver = await createDriver(platform, reminder({ days: [2] }), at(23, 10, 2));
     driver.check(at(23, 23, 59));

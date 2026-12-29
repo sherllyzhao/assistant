@@ -33,6 +33,7 @@ function setup() {
   return {
     runtime: start(), file, notify, safeStorage, request, start,
     setTime: (time, day = 24) => { timestamp = Date.parse(`2026-12-${day}T${time}:00+08:00`); },
+    setTimestamp: value => { timestamp = Date.parse(value); },
     setOrders: list => { orders = list; },
   };
 }
@@ -208,6 +209,17 @@ describe("punch reminders", () => {
       expect(notify).not.toHaveBeenCalled();
       expect(fs.existsSync(file)).toBe(false);
     }
+  });
+
+  it("does not poll or mark punch slots due on a Chinese statutory holiday", async () => {
+    const { runtime, request, setTimestamp } = setup();
+    setTimestamp("2026-10-01T08:38:00+08:00");
+    await runtime.save(draft);
+    request.mockClear();
+    await runtime.tick();
+    expect(request).not.toHaveBeenCalled();
+    expect(runtime.snapshot().today).toBe(false);
+    expect(runtime.snapshot().slots.every(slot => slot.due === false)).toBe(true);
   });
 
   it("disables polling when paused or cleared", async () => {

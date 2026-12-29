@@ -1,5 +1,6 @@
 import { DEFAULT_FTP_CLIENT_PATH } from "./domain.js";
 import {
+  DEFAULT_SYNC_DATA,
   SYNC_SCHEMA_VERSION,
   createTombstone,
   mergeSyncData,
@@ -40,9 +41,8 @@ export const initialData = {
   notes: [],
   tombstones: [],
   settings: {
-    soundEnabled: true,
+    ...DEFAULT_SYNC_DATA.settings,
     ftpClientPath: DEFAULT_FTP_CLIENT_PATH,
-    externalConnections: [],
   },
 };
 
@@ -762,9 +762,10 @@ export async function loadAppData(scope, { allowFallback = true } = {}) {
       throw error;
     }
     if (allowFallback && fallback.some(([, raw]) => raw !== null)) {
-      updateSyncState(scope, { status: "offline-pending", message: "云端不可用，本地数据等待同步" });
+      updateSyncState(scope, { status: "offline-pending", message: error.message || "本地数据等待同步" });
       return { data: getFallbackData(scope), revision: 0, pending: true };
     }
+    updateSyncState(scope, { status: "offline-pending", message: error.message || "本地数据等待同步" });
     throw error;
   }
 }

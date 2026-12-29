@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { isChinaHolidayDate } = require("./chinaHolidays.cjs");
 
 const ENDPOINT = "https://hr.china9.cn/index.php/baseapi/punchcard/userinformation";
 const LABELS = ["早上签到", "中午签退", "晚上签退"];
@@ -117,10 +118,11 @@ function createPunchReminders({ file, safeStorage, notify, now = Date.now, reque
   function snapshot() {
     const { date, time, day } = calendar(now());
     const current = result.date === date || result.blocked ? result : {};
+    const holiday = isChinaHolidayDate(date);
     return {
       settings, configured: Boolean(encrypted), error: current.error || "", blocked: Boolean(current.blocked),
-      checkedAt: current.date === date ? current.checkedAt : undefined, today: settings.days.includes(day),
-      slots: LABELS.map((label, i) => ({ label, at: settings.times[i], due: time >= settings.times[i],
+      checkedAt: current.date === date ? current.checkedAt : undefined, today: settings.days.includes(day) && !holiday,
+      slots: LABELS.map((label, i) => ({ label, at: settings.times[i], due: !holiday && time >= settings.times[i],
         checked: current.date === date && current.checkedTime >= settings.times[i],
         punched: current.records?.[i] || null })),
     };
@@ -133,7 +135,7 @@ function createPunchReminders({ file, safeStorage, notify, now = Date.now, reque
     result = { ...response, date, checkedAt: timestamp, checkedTime: time };
     lastDue = date + ':' + settings.times.filter(t => t <= time).length;
     nextCheck = timestamp + REPEAT_MS;
-    if (!settings.enabled || !settings.days.includes(day)) return;
+    if (!settings.enabled || !settings.days.includes(day) || isChinaHolidayDate(date)) return;
     if (response.error) {
       if (!previous.error || previous.date !== date || previous.blocked !== response.blocked) {
         notify({ title: "无法核验打卡状态", body: response.error });
@@ -209,7 +211,7 @@ function createPunchReminders({ file, safeStorage, notify, now = Date.now, reque
     if (busy || !settings.enabled || !encrypted || result.blocked) return;
     const timestamp = now();
     const { date, day, time } = calendar(timestamp);
-    if (!settings.days.includes(day)) return;
+    if (!settings.days.includes(day) || isChinaHolidayDate(date)) return;
     const count = settings.times.filter(t => t <= time).length;
     if (!count || (lastDue === `${date}:${count}` && timestamp < nextCheck)) return;
     if (result.date === date && result.records?.slice(0, count).every(Boolean)) return;
