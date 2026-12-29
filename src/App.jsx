@@ -2438,23 +2438,25 @@ function App() {
   async function startTask(task) {
     const action = normalizeLaunchAction(task.launchAction);
     const now = new Date();
+    const nextStatus = task.status === "done" ? "todo" : "doing";
+    const nextStatusLabel = getStatusMeta(nextStatus).label;
 
     if (action.type === "none") {
       const updatedTask = {
         ...task,
-        status: task.status === "done" ? task.status : "doing",
+        status: nextStatus,
         updatedAt: now.toISOString(),
       };
 
       setData((current) => ({
         ...current,
         tasks: current.tasks.map((item) => (item.id === task.id ? updatedTask : item)),
-        logs: [...current.logs, createLog("开始执行任务", updatedTask, "未配置执行动作，已标记为进行中", now)],
+        logs: [...current.logs, createLog("开始执行任务", updatedTask, `未配置打开动作，已标记为${nextStatusLabel}`, now)],
       }));
 
       notifyWithFallback({
         title: "已开始执行任务",
-        body: `${task.title} · 未配置打开动作，已标记为进行中。`,
+        body: `${task.title} · 未配置打开动作，已标记为${nextStatusLabel}。`,
         sound: false,
         flash: false,
       });
@@ -2468,7 +2470,7 @@ function App() {
     const updatedTask = result?.ok
       ? {
           ...task,
-          status: task.status === "done" ? task.status : "doing",
+          status: nextStatus,
           updatedAt: now.toISOString(),
         }
       : task;
